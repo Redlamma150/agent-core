@@ -13,6 +13,7 @@ import { MergeError, SecretFileError, type FileChange, type GitService } from ".
 import { RESUME_MARGIN_MS, type QuotaService } from "./quota.js";
 import type { ScreenshotService } from "./screenshots.js";
 import type { SettingsService } from "./settings.js";
+import type { TeamService } from "./team.js";
 import { runTests } from "./verify.js";
 import { InvalidActionError, type Task, type TaskService } from "./tasks.js";
 
@@ -55,7 +56,7 @@ export class Pipeline implements TaskDriver {
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
-    private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; quota?: QuotaService; timeoutMs?: number },
+    private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; team?: TeamService; quota?: QuotaService; timeoutMs?: number },
     private log: (line: string) => void = console.log,
   ) {}
 

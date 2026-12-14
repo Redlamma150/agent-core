@@ -120,3 +120,15 @@ CREATE TABLE IF NOT EXISTS chat_media (
   path       TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- M28: the team. Each agent is a member with a title and a place in the org chart (Paperclip-style).
+CREATE TABLE IF NOT EXISTS agents (
+  role        TEXT PRIMARY KEY CHECK (role IN ('planner','builder','tester','red_team','operator')),
+  name        TEXT NOT NULL,
+  title       TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  reports_to  TEXT REFERENCES agents(role),
+  status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','planned')),
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);

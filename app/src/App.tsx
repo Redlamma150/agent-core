@@ -9,6 +9,7 @@ import { NewTaskScreen } from "./screens/NewTask";
 import { ProjectsScreen } from "./screens/Projects";
 import { SettingsScreen } from "./screens/Settings";
 import { TaskScreen } from "./screens/Task";
+import { TeamScreen } from "./screens/Team";
 import { ListScreen, TasksScreen } from "./screens/Tasks";
 import { Icon, type IconName } from "./ui";
 import { UndoProvider, useUndo } from "./undo";
@@ -96,6 +97,7 @@ function screen(route: string, onLogout: () => void) {
   if (approval?.[1]) return <ApprovalDetailScreen id={Number(approval[1])} />;
   if (path === "/approvals") return <ApprovalsScreen />;
   if (path === "/projects") return <ProjectsScreen />;
+  if (path === "/team") return <TeamScreen />;
   if (path === "/insights" || path === "/usage") return <InsightsScreen />;
   if (path === "/chat") return <ChatScreen ask={query.get("q") ?? undefined} />;
   if (path === "/settings") return <SettingsScreen onLogout={onLogout} />;
