@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { useApi, useConnected } from "../hooks";
-import { clockTime, type Quota } from "../lib/format";
+import { clockTime, type Goal, type Quota } from "../lib/format";
 import { api, uploadFile } from "../lib/api";
 import { Icon, Segmented, Toggle } from "../ui";
-import { errorText, State } from "./common";
+import { coreMessage, errorText, State } from "./common";
 import { clock, useVoice, useVoiceAvailable } from "../lib/voice";
 import { useUndo } from "../undo";
+import { GoalChips } from "./Goals";
 import { AttachmentChips, fileProblem, MAX_FILES, MediaButtons } from "./media";
 
 interface Project { id: number; name: string }
 const LAST_PROJECT = "agent-core-last-project";
+const LAST_GOAL = "agent-core-last-goal";
 
 /** Starting points that fill the text field. The owner edits them before sending. */
 const TEMPLATES = [
@@ -19,15 +21,15 @@ const TEMPLATES = [
   { label: "בדיקות", text: "להוסיף בדיקות ל: " },
 ];
 
-const remembered = (): string | null => {
+const remembered = (key = LAST_PROJECT): string | null => {
   try {
-    return localStorage.getItem(LAST_PROJECT);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 };
 
-export function NewTaskScreen({ projectId }: { projectId?: number }) {
+export function NewTaskScreen({ projectId, goalId }: { projectId?: number; goalId?: number }) {
   const projects = useApi<Project[]>("/projects");
   return (
     <>
@@ -38,15 +40,18 @@ export function NewTaskScreen({ projectId }: { projectId?: number }) {
       <State q={projects} skeletons={3}>
         {(list) => (list.length === 0
           ? <div className="body"><div className="card"><div className="ttl">אין פרויקטים רשומים</div><div className="muted">אפשר להוסיף פרויקט ממסך הפרויקטים כשהאפליקציה פתוחה מהמחשב.</div><a className="btn" href="#/projects">לפרויקטים</a></div></div>
-          : <Form projects={list} initial={projectId} />)}
+          : <Form projects={list} initial={projectId} initialGoal={goalId} />)}
       </State>
     </>
   );
 }
 
-function Form({ projects, initial }: { projects: Project[]; initial?: number }) {
+function Form({ projects, initial, initialGoal }: { projects: Project[]; initial?: number; initialGoal?: number }) {
   const first = String(projects.find((p) => p.id === initial)?.id ?? projects.find((p) => String(p.id) === remembered())?.id ?? projects[0]!.id);
   const [projectId, setProjectId] = useState(first);
+  const goals = (useApi<Goal[]>("/goals").data ?? []).filter((g) => g.status === "active");
+  const [pickedGoal, setPickedGoal] = useState<number | null>(initialGoal ?? (Number(remembered(LAST_GOAL)) || null));
+  const goalId = goals.some((g) => g.id === pickedGoal) ? pickedGoal : null; // a goal that was closed since is simply not chosen
   const [description, setDescription] = useState("");
   const [flagged, setFlagged] = useState(false);
   const [reviewPlan, setReviewPlan] = useState(false);
@@ -72,6 +77,16 @@ function Form({ projects, initial }: { projects: Project[]; initial?: number }) 
     }
   }, [projectId]);
 
+  function pickGoal(id: number | null) {
+    setPickedGoal(id);
+    try {
+      if (id === null) localStorage.removeItem(LAST_GOAL);
+      else localStorage.setItem(LAST_GOAL, String(id));
+    } catch {
+      // storage unavailable: the choice is simply not remembered
+    }
+  }
+
   function addFiles(picked: File[]) {
     const bad: string[] = [];
     const next = [...files];
@@ -93,7 +108,7 @@ function Form({ projects, initial }: { projects: Project[]; initial?: number }) 
     try {
       const text = description.trim() || "בצע לפי הקבצים המצורפים.";
       // Created on hold, files uploaded, then started: the agent sees the files from its very first step.
-      const task = await api<{ id: number }>("/tasks", { method: "POST", body: { project_id: Number(projectId), description: text, flagged, hold: files.length > 0, when, review_plan: reviewPlan } });
+      const task = await api<{ id: number }>("/tasks", { method: "POST", body: { project_id: Number(projectId), description: text, flagged, hold: files.length > 0, when, review_plan: reviewPlan, goal_id: goalId } });
       if (files.length > 0) {
         const failed: string[] = [];
         for (const f of files) await uploadFile(task.id, f).catch(() => failed.push(f.name));
@@ -106,7 +121,7 @@ function Form({ projects, initial }: { projects: Project[]; initial?: number }) 
       }
       window.location.hash = `#/tasks/${task.id}`;
     } catch (err) {
-      setError(errorText(err));
+      setError(coreMessage(err) ?? errorText(err));
       setBusy(false);
     }
   }
@@ -133,6 +148,13 @@ function Form({ projects, initial }: { projects: Project[]; initial?: number }) 
             ))}
           </div>
         </div>
+
+        {goals.length > 0 && (
+          <div className="group">
+            <span className="label">יעד</span>
+            <GoalChips goals={goals} value={goalId} onChange={pickGoal} />
+          </div>
+        )}
 
         <div className="group">
           <label className="label" htmlFor="nt-text">מה לבצע</label>

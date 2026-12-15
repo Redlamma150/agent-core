@@ -6,6 +6,7 @@ import { activityLabel, clockTime, formatDate, formatNumber, parseDbDate, RUNNIN
 import { AiBadge, InnerBar, Sheet, StatusPill, Stepper } from "../ui";
 import { useUndo } from "../undo";
 import { errorText, State } from "./common";
+import { PickGoalSheet } from "./Goals";
 import { TaskGallery } from "./media";
 import { AnnotatorSheet, loadMarkSource, type MarkSource } from "./Annotate";
 import { AttachmentChips, MAX_FILES } from "./media";
@@ -42,6 +43,7 @@ function TaskView({ base, reload }: { base: TaskRow; reload: () => void }) {
   const [tab, setTab] = useState<TabKey>("overview");
   const [editing, setEditing] = useState(false);
   const [confirmRevert, setConfirmRevert] = useState(false);
+  const [pickingGoal, setPickingGoal] = useState(false);
   const [followingUp, setFollowingUp] = useState(false);
   const { shots } = useShots(t.id);
 
@@ -144,6 +146,8 @@ function TaskView({ base, reload }: { base: TaskRow; reload: () => void }) {
         </div>
       )}
 
+      {pickingGoal && <PickGoalSheet taskId={t.id} current={t.goal_id} onClose={() => setPickingGoal(false)} onSaved={() => { reload(); steps.reload(); }} />}
+
       {confirmRevert && (
         <Sheet title={`להחזיר את המיזוג של #${t.id}?`} onClose={() => setConfirmRevert(false)}>
           <p className="txt">הפרויקט יחזור למצב שלפני המשימה. ייווצר שינוי הפוך בענף הראשי, ושום דבר לא נמחק. אפשר לבטל ממש אחרי, או למזג שוב בהמשך.</p>
@@ -186,6 +190,13 @@ function TaskView({ base, reload }: { base: TaskRow; reload: () => void }) {
               <FeedList rows={[...feed.data].reverse()} />
             </div>
           )}
+          <div className="card">
+            <div className="row between">
+              <h2 className="h2">יעד</h2>
+              {!trashed && <button type="button" className="btn ghost sm" disabled={!connected} onClick={() => setPickingGoal(true)}>{t.goal_id ? "שנה" : "שייך ליעד"}</button>}
+            </div>
+            {t.goal_id ? <a href={`#/goals/${t.goal_id}`}><bdi>{t.goal_name}</bdi></a> : <div className="muted">המשימה לא שייכת ליעד</div>}
+          </div>
           <LocationCard taskId={t.id} status={t.status} />
           <div className="card">
             <dl>

@@ -60,6 +60,8 @@ export interface Task {
   /** "quota" while the task waits for the subscription quota to come back; null otherwise. */
   pause_reason: string | null;
   token_extra: number;
+  /** The goal this task belongs to, or null. */
+  goal_id: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -67,7 +69,7 @@ export interface Task {
 /** SQLite's own UTC text format, which the rest of the schema uses. */
 export const sqliteTime = (d: Date): string => d.toISOString().slice(0, 19).replace("T", " ");
 
-const TASK_COLS = "id, project_id, description, status, branch, base_branch, tokens_used, failures, escalations, flagged, title, archived_at, deleted_at, reverted_at, scheduled_for, pause_reason, parent_task_id, review_plan, token_extra, created_at, updated_at";
+const TASK_COLS = "id, project_id, description, status, branch, base_branch, tokens_used, failures, escalations, flagged, title, archived_at, deleted_at, reverted_at, scheduled_for, pause_reason, parent_task_id, review_plan, token_extra, goal_id, created_at, updated_at";
 
 export class TaskService {
   constructor(private db: Db, private bus?: EventBus) {}
@@ -145,9 +147,19 @@ export class TaskService {
     const parent = this.get(parentId);
     if (parent.status !== "merged") throw new InvalidActionError("only a merged task can be continued with a follow-up");
     const task = this.create(parent.project_id, note, parent.flagged === 1);
-    this.db.prepare("UPDATE tasks SET parent_task_id = ? WHERE id = ?").run(parentId, task.id);
+    this.db.prepare("UPDATE tasks SET parent_task_id = ?, goal_id = ? WHERE id = ?").run(parentId, parent.goal_id, task.id);
     this.note(task.id, "follow_up", `המשך למשימה #${parentId}`);
     return this.get(task.id);
+  }
+
+  /** Attaches the task to a goal, or detaches it with null. Agents see the change from their next run. */
+  setGoal(id: number, goalId: number | null): Task {
+    const task = this.get(id);
+    if (task.goal_id === goalId) return task;
+    const name = goalId === null ? null : (this.db.prepare("SELECT name FROM goals WHERE id = ?").get(goalId) as { name: string } | undefined)?.name;
+    this.db.prepare("UPDATE tasks SET goal_id = ? WHERE id = ?").run(goalId, id);
+    this.note(id, "goal_changed", name ?? "בלי יעד");
+    return this.changed(id);
   }
 
   /** A task created to start when the quota comes back is marked like one the quota paused, so the app says so. */

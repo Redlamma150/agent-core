@@ -13,6 +13,7 @@ import { OperatorBusyError, OperatorFailedError, MAX_HISTORY, MAX_TEXT, type Ope
 import { AUDIO_MIME, MAX_AUDIO_BYTES, looksLikeAudio, TranscribeError, type TranscribeService } from "../core/transcribe.js";
 import { UnknownInsightError, type InsightService } from "../core/insights.js";
 import { PreviewError, type PreviewInfo, type PreviewService } from "../core/preview.js";
+import { GOAL_STATUSES, GoalError, type GoalService } from "../core/goals.js";
 import { findEntry } from "../core/screenshots.js";
 import { RESUME_MARGIN_MS, type QuotaService } from "../core/quota.js";
 import { nextNight } from "../core/scheduler.js";
@@ -26,8 +27,8 @@ const notImplemented = (reply: FastifyReply, milestone: string) =>
   reply.code(501).send({ error: "not_implemented", milestone });
 
 const TASK_COLUMNS =
-  "t.id, t.project_id, p.name AS project_name, t.title, t.description, t.status, t.branch, t.tokens_used, t.token_extra, t.flagged, t.archived_at, t.deleted_at, t.reverted_at, t.scheduled_for, t.pause_reason, t.parent_task_id, t.review_plan, t.created_at, t.updated_at";
-const TASK_FROM = "FROM tasks t JOIN projects p ON p.id = t.project_id";
+  "t.id, t.project_id, p.name AS project_name, t.title, t.description, t.status, t.branch, t.tokens_used, t.token_extra, t.flagged, t.archived_at, t.deleted_at, t.reverted_at, t.scheduled_for, t.pause_reason, t.parent_task_id, t.review_plan, t.goal_id, g.name AS goal_name, t.created_at, t.updated_at";
+const TASK_FROM = "FROM tasks t JOIN projects p ON p.id = t.project_id LEFT JOIN goals g ON g.id = t.goal_id";
 /** Why a blocked or stopped task stopped: the summary of the step that moved it there. */
 /** The model that did the task's work: the builder's latest call, otherwise any latest call. Always a Claude model for now. */
 const AI = "(SELECT model FROM llm_calls WHERE task_id = t.id ORDER BY (agent = 'builder') DESC, id DESC LIMIT 1) AS ai";
@@ -38,7 +39,7 @@ const VIEWS: Record<string, string> = {
   trash: "t.deleted_at IS NOT NULL",
 };
 
-const createTaskBody = z.object({ project_id: z.number().int().positive(), description: z.string().trim().min(1).max(5000), flagged: z.boolean().optional(), hold: z.boolean().optional(), review_plan: z.boolean().optional(), when: z.enum(["now", "night", "quota"]).optional() });
+const createTaskBody = z.object({ project_id: z.number().int().positive(), description: z.string().trim().min(1).max(5000), flagged: z.boolean().optional(), hold: z.boolean().optional(), review_plan: z.boolean().optional(), when: z.enum(["now", "night", "quota"]).optional(), goal_id: z.number().int().positive().nullable().optional() });
 const editTaskBody = z.object({ title: z.string().trim().min(1).max(80).optional(), description: z.string().trim().min(1).max(5000).optional() }).refine((b) => b.title !== undefined || b.description !== undefined, "nothing to change");
 const followUpBody = z.object({ note: z.string().trim().min(1).max(5000), hold: z.boolean().optional() });
 const continueBody = z.object({ note: z.string().trim().max(5000).optional() });
@@ -49,6 +50,9 @@ const memberBody = z.object({
   status: z.enum(["active", "paused"]).optional(),
   model: z.enum(MEMBER_MODELS).nullable().optional(),
 }).refine((b) => Object.keys(b).length > 0, "nothing to change");
+const goalBody = z.object({ name: z.string().trim().min(1).max(80), success: z.string().trim().max(500).optional() });
+const goalPatchBody = goalBody.partial().extend({ status: z.enum(GOAL_STATUSES).optional() }).refine((b) => Object.keys(b).length > 0, "nothing to change");
+const taskGoalBody = z.object({ goal_id: z.number().int().positive().nullable() });
 const decisionBody = z.object({ decision: z.enum(["approve", "reject"]), note: z.string().max(5000).optional(), stash: z.boolean().optional() });
 
 export interface Services {
@@ -68,9 +72,10 @@ export interface Services {
   preview?: PreviewService;
   chatMedia?: ChatMediaService;
   team?: TeamService;
+  goals?: GoalService;
 }
 
-export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team }: Services): void {
+export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team, goals }: Services): void {
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof NotFoundError) return reply.code(404).send({ error: "not_found" });
     if (err instanceof MergeError) return reply.code(409).send({ error: "merge_failed", message: err.message, reason: err.reason });
@@ -83,7 +88,7 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
     if (err instanceof PreviewError) return reply.code(422).send({ error: "preview_failed", message: err.message });
     if (err instanceof TranscribeError) return reply.code(422).send({ error: "transcribe_failed", message: err.message });
     if (err instanceof UnknownInsightError) return reply.code(404).send({ error: "not_found" });
-    if (err instanceof TeamError) return reply.code(409).send({ error: "conflict", message: err.message });
+    if (err instanceof TeamError || err instanceof GoalError) return reply.code(409).send({ error: "conflict", message: err.message });
     if (err instanceof MediaError) return reply.code(400).send({ error: "media", message: err.message });
     if (err instanceof LocalActionError) return reply.code(501).send({ error: "local_unavailable", message: err.message });
     if (err instanceof Error && "statusCode" in err && err.statusCode === 413) return reply.code(413).send({ error: "media", message: "הקובץ גדול מדי (עד 15MB)." });
@@ -244,15 +249,20 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
   app.post("/tasks", async (req, reply) => {
     const body = createTaskBody.parse(req.body);
     if (!db.prepare("SELECT 1 FROM projects WHERE id = ?").get(body.project_id)) return reply.code(404).send({ error: "project_not_found" });
+    if (body.goal_id) {
+      if (!goals) return notImplemented(reply, "M29");
+      goals.requireActive(body.goal_id); // checked before the task exists, so a closed goal leaves nothing behind
+    }
     // "When the quota comes back" waits for the next reset of the 5 hour window; when none is known there is nothing to wait for.
     const reset = body.when === "quota" ? quota?.nextReset() ?? null : null;
     const night = body.when === "night" || reset !== null;
     const task = tasks.create(body.project_id, body.description, body.flagged, body.when === "night" ? nextNight(new Date(), nightHour) : reset ? new Date(reset.getTime() + RESUME_MARGIN_MS) : null, body.review_plan === true);
     if (reset) tasks.markQuotaWait(task.id);
+    if (body.goal_id) tasks.setGoal(task.id, body.goal_id);
     // `hold`: the app attaches files first and then starts the task, so the agent sees them from its first step.
     // A night task is never started here: the scheduler starts it when its time comes.
     if (!body.hold && !night) driver.start(task.id);
-    return reply.code(201).send(reset ? tasks.get(task.id) : task);
+    return reply.code(201).send(tasks.get(task.id));
   });
   app.post<{ Params: { id: string } }>("/tasks/:id/start", async (req, reply) => {
     const id = taskId(req.params.id);
@@ -361,6 +371,40 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
     const role = z.enum(AGENT_ROLES).safeParse(req.params.role);
     if (!role.success) return reply.code(404).send({ error: "not_found" });
     return team.update(role.data, memberBody.parse(req.body));
+  });
+
+  app.get("/goals", async () => goals?.list() ?? []);
+  app.post("/goals", async (req, reply) => {
+    if (!goals) return notImplemented(reply, "M29");
+    return reply.code(201).send(goals.create(goalBody.parse(req.body)));
+  });
+  app.get<{ Params: { id: string } }>("/goals/:id", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    if (!goals) return notImplemented(reply, "M29");
+    return goals.get(id);
+  });
+  app.patch<{ Params: { id: string } }>("/goals/:id", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    if (!goals) return notImplemented(reply, "M29");
+    return goals.update(id, goalPatchBody.parse(req.body));
+  });
+  /** All the goal's tasks, archived ones too, so the list matches the progress count. */
+  app.get<{ Params: { id: string } }>("/goals/:id/tasks", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    goals?.get(id);
+    return db.prepare(`SELECT ${TASK_COLUMNS}, ${REASON}, ${AI} ${TASK_FROM} WHERE t.goal_id = ? AND t.deleted_at IS NULL ORDER BY t.id DESC`).all(id);
+  });
+  app.put<{ Params: { id: string } }>("/tasks/:id/goal", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    if (!goals) return notImplemented(reply, "M29");
+    const { goal_id } = taskGoalBody.parse(req.body);
+    if (goal_id !== null) goals.requireActive(goal_id);
+    tasks.setGoal(id, goal_id);
+    return oneTask(id);
   });
 
   app.get("/insights", async () => insights?.list() ?? []);

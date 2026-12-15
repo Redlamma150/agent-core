@@ -51,10 +51,35 @@ export interface TaskRow {
   pause_reason: string | null;
   /** The merged task this one continues. */
   parent_task_id: number | null;
+  /** The goal the task belongs to, or null. */
+  goal_id: number | null;
+  goal_name: string | null;
   /** 1 when the owner wants to approve the plan before building. */
   review_plan: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface Goal {
+  id: number;
+  name: string;
+  success: string;
+  status: "active" | "achieved" | "archived";
+  total: number;
+  merged: number;
+  needs: number;
+  active: number;
+}
+
+/** Share of the goal's tasks that are merged, 0 to 100. A goal without tasks is at 0. */
+export const goalPercent = (g: Pick<Goal, "total" | "merged">) => (g.total === 0 ? 0 : Math.round((g.merged / g.total) * 100));
+
+/** One line on what is left in a goal. */
+export function goalLine(g: Pick<Goal, "total" | "merged" | "needs" | "active">): string {
+  if (g.total === 0) return "עוד אין משימות ביעד";
+  if (g.merged === g.total) return "כל המשימות מוזגו";
+  const parts = [g.needs > 0 && (g.needs === 1 ? "אחת דורשת אותך" : `${g.needs} דורשות אותך`), g.active > 0 && `${g.active} בעבודה`].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "אין משימות בעבודה כרגע";
 }
 
 export const taskTitle = (t: Pick<TaskRow, "title" | "description">) => t.title || t.description.split("\n")[0] || "ללא כותרת";
@@ -161,6 +186,7 @@ const NOTE_LABELS: Record<string, string> = {
   budget_warning: "נוצלו 80% מתקרת הטוקנים",
   owner_note: "ההערה שלך",
   edited: "הטקסט נערך",
+  goal_changed: "היעד השתנה",
   tests_passed: "בדיקות הפרויקט עברו",
   tests_failed: "בדיקות הפרויקט נכשלו",
   screenshots_taken: "צילומי לפני ואחרי מוכנים",

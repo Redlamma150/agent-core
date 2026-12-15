@@ -227,3 +227,6 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 .avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; flex: none; }
 .member.soft { background: var(--surface-muted); border-style: dashed; }
 select.field { appearance: auto; }
+
+/* M29: goals */
+.nowrap { white-space: nowrap; flex: none; }
