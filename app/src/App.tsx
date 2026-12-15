@@ -10,6 +10,7 @@ import { ProjectsScreen } from "./screens/Projects";
 import { SettingsScreen } from "./screens/Settings";
 import { TaskScreen } from "./screens/Task";
 import { TeamScreen } from "./screens/Team";
+import { GoalScreen, GoalsScreen } from "./screens/Goals";
 import { ListScreen, TasksScreen } from "./screens/Tasks";
 import { Icon, type IconName } from "./ui";
 import { UndoProvider, useUndo } from "./undo";
@@ -87,7 +88,8 @@ function screen(route: string, onLogout: () => void) {
   const query = new URLSearchParams(route.split("?")[1] ?? "");
   if (path === "/new") {
     const project = Number(query.get("project"));
-    return <NewTaskScreen projectId={project > 0 ? project : undefined} />;
+    const goal = Number(query.get("goal"));
+    return <NewTaskScreen projectId={project > 0 ? project : undefined} goalId={goal > 0 ? goal : undefined} />;
   }
   if (path === "/list/archived") return <ListScreen view="archived" />;
   if (path === "/list/trash") return <ListScreen view="trash" />;
@@ -98,6 +100,9 @@ function screen(route: string, onLogout: () => void) {
   if (path === "/approvals") return <ApprovalsScreen />;
   if (path === "/projects") return <ProjectsScreen />;
   if (path === "/team") return <TeamScreen />;
+  if (path === "/goals") return <GoalsScreen />;
+  const goalPage = /^\/goals\/(\d+)$/.exec(path);
+  if (goalPage?.[1]) return <GoalScreen id={Number(goalPage[1])} />;
   if (path === "/insights" || path === "/usage") return <InsightsScreen />;
   if (path === "/chat") return <ChatScreen ask={query.get("q") ?? undefined} />;
   if (path === "/settings") return <SettingsScreen onLogout={onLogout} />;

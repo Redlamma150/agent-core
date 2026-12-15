@@ -59,7 +59,7 @@ describe("operator tools", () => {
   });
 
   it("has no tool that approves, rejects, merges or deletes", () => {
-    expect(TOOL_NAMES).toEqual(["list_tasks", "get_task", "list_approvals", "list_projects", "usage", "create_task", "stop_task", "continue_task"]);
+    expect(TOOL_NAMES).toEqual(["list_tasks", "get_task", "list_approvals", "list_projects", "list_goals", "usage", "create_task", "stop_task", "continue_task"]);
     expect(TOOL_NAMES.join(" ")).not.toMatch(/approv.*(resolve|decide)|reject|merge|delete|trash/);
   });
 });

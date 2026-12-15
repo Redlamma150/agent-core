@@ -53,6 +53,9 @@ export interface TaskRow {
   parent_task_id: number | null;
   /** 1 when the owner wants to approve the plan before building. */
   review_plan: number;
+  /** The goal this task serves, and its title. */
+  goal_id: number | null;
+  goal_title: string | null;
   created_at: string;
   updated_at: string;
 }

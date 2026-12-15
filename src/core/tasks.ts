@@ -60,6 +60,8 @@ export interface Task {
   /** "quota" while the task waits for the subscription quota to come back; null otherwise. */
   pause_reason: string | null;
   token_extra: number;
+  /** The goal this task serves (M29), or null. */
+  goal_id: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -67,15 +69,15 @@ export interface Task {
 /** SQLite's own UTC text format, which the rest of the schema uses. */
 export const sqliteTime = (d: Date): string => d.toISOString().slice(0, 19).replace("T", " ");
 
-const TASK_COLS = "id, project_id, description, status, branch, base_branch, tokens_used, failures, escalations, flagged, title, archived_at, deleted_at, reverted_at, scheduled_for, pause_reason, parent_task_id, review_plan, token_extra, created_at, updated_at";
+const TASK_COLS = "id, project_id, description, status, branch, base_branch, tokens_used, failures, escalations, flagged, title, archived_at, deleted_at, reverted_at, scheduled_for, pause_reason, parent_task_id, review_plan, token_extra, goal_id, created_at, updated_at";
 
 export class TaskService {
   constructor(private db: Db, private bus?: EventBus) {}
 
-  create(projectId: number, description: string, flagged = false, scheduledFor: Date | null = null, reviewPlan = false): Task {
+  create(projectId: number, description: string, flagged = false, scheduledFor: Date | null = null, reviewPlan = false, goalId: number | null = null): Task {
     const info = this.db
-      .prepare("INSERT INTO tasks (project_id, description, flagged, title, scheduled_for, review_plan) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(projectId, description, flagged ? 1 : 0, titleOf(description), scheduledFor ? sqliteTime(scheduledFor) : null, reviewPlan ? 1 : 0);
+      .prepare("INSERT INTO tasks (project_id, description, flagged, title, scheduled_for, review_plan, goal_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(projectId, description, flagged ? 1 : 0, titleOf(description), scheduledFor ? sqliteTime(scheduledFor) : null, reviewPlan ? 1 : 0, goalId);
     const id = Number(info.lastInsertRowid);
     this.db.prepare("INSERT INTO steps (task_id, agent, status, to_status, summary) VALUES (?, 'system', 'done', 'received', 'task created')").run(id);
     const task = this.get(id);
@@ -144,7 +146,7 @@ export class TaskService {
   createFollowUp(parentId: number, note: string): Task {
     const parent = this.get(parentId);
     if (parent.status !== "merged") throw new InvalidActionError("only a merged task can be continued with a follow-up");
-    const task = this.create(parent.project_id, note, parent.flagged === 1);
+    const task = this.create(parent.project_id, note, parent.flagged === 1, null, false, parent.goal_id);
     this.db.prepare("UPDATE tasks SET parent_task_id = ? WHERE id = ?").run(parentId, task.id);
     this.note(task.id, "follow_up", `המשך למשימה #${parentId}`);
     return this.get(task.id);

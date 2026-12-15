@@ -27,7 +27,7 @@ const remembered = (): string | null => {
   }
 };
 
-export function NewTaskScreen({ projectId }: { projectId?: number }) {
+export function NewTaskScreen({ projectId, goalId }: { projectId?: number; goalId?: number }) {
   const projects = useApi<Project[]>("/projects");
   return (
     <>
@@ -38,13 +38,15 @@ export function NewTaskScreen({ projectId }: { projectId?: number }) {
       <State q={projects} skeletons={3}>
         {(list) => (list.length === 0
           ? <div className="body"><div className="card"><div className="ttl">אין פרויקטים רשומים</div><div className="muted">אפשר להוסיף פרויקט ממסך הפרויקטים כשהאפליקציה פתוחה מהמחשב.</div><a className="btn" href="#/projects">לפרויקטים</a></div></div>
-          : <Form projects={list} initial={projectId} />)}
+          : <Form projects={list} initial={projectId} initialGoal={goalId} />)}
       </State>
     </>
   );
 }
 
-function Form({ projects, initial }: { projects: Project[]; initial?: number }) {
+function Form({ projects, initial, initialGoal }: { projects: Project[]; initial?: number; initialGoal?: number }) {
+  const goals = useApi<{ id: number; title: string; status: string }[]>("/goals");
+  const [goalId, setGoalId] = useState<number | null>(initialGoal ?? null);
   const first = String(projects.find((p) => p.id === initial)?.id ?? projects.find((p) => String(p.id) === remembered())?.id ?? projects[0]!.id);
   const [projectId, setProjectId] = useState(first);
   const [description, setDescription] = useState("");
@@ -93,7 +95,7 @@ function Form({ projects, initial }: { projects: Project[]; initial?: number }) 
     try {
       const text = description.trim() || "בצע לפי הקבצים המצורפים.";
       // Created on hold, files uploaded, then started: the agent sees the files from its very first step.
-      const task = await api<{ id: number }>("/tasks", { method: "POST", body: { project_id: Number(projectId), description: text, flagged, hold: files.length > 0, when, review_plan: reviewPlan } });
+      const task = await api<{ id: number }>("/tasks", { method: "POST", body: { project_id: Number(projectId), description: text, flagged, hold: files.length > 0, when, review_plan: reviewPlan, goal_id: goalId } });
       if (files.length > 0) {
         const failed: string[] = [];
         for (const f of files) await uploadFile(task.id, f).catch(() => failed.push(f.name));
@@ -133,6 +135,19 @@ function Form({ projects, initial }: { projects: Project[]; initial?: number }) 
             ))}
           </div>
         </div>
+
+        {(goals.data ?? []).some((g) => g.status === "active") && (
+          <div className="group">
+            <span className="label">יעד</span>
+            <div className="row wrap">
+              <button type="button" className="chip" aria-pressed={goalId === null} onClick={() => setGoalId(null)}>בלי יעד</button>
+              {(goals.data ?? []).filter((g) => g.status === "active").map((g) => (
+                <button key={g.id} type="button" className="chip" aria-pressed={goalId === g.id} onClick={() => setGoalId(g.id)}>{g.title}</button>
+              ))}
+            </div>
+            <span className="muted">הסוכנים יקבלו את היעד כהקשר, כדי לדעת למה המשימה קיימת.</span>
+          </div>
+        )}
 
         <div className="group">
           <label className="label" htmlFor="nt-text">מה לבצע</label>

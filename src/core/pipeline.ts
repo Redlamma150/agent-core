@@ -14,6 +14,7 @@ import { RESUME_MARGIN_MS, type QuotaService } from "./quota.js";
 import type { ScreenshotService } from "./screenshots.js";
 import type { SettingsService } from "./settings.js";
 import type { TeamService } from "./team.js";
+import { goalContext } from "./goals.js";
 import { runTests } from "./verify.js";
 import { InvalidActionError, type Task, type TaskService } from "./tasks.js";
 
@@ -145,7 +146,7 @@ export class Pipeline implements TaskDriver {
   duplicate(taskId: number): Task {
     const { tasks } = this.d;
     const source = tasks.get(taskId);
-    const copy = tasks.create(source.project_id, source.description, source.flagged === 1, null, source.review_plan === 1);
+    const copy = tasks.create(source.project_id, source.description, source.flagged === 1, null, source.review_plan === 1, source.goal_id);
     this.start(copy.id);
     return copy;
   }
@@ -239,7 +240,7 @@ export class Pipeline implements TaskDriver {
       taskId: task.id,
       role: "planner",
       systemPrompt: loadTemplate("planner"),
-      prompt: `Task ${task.id}: ${task.description}\n\nThe project "${project.name}" is your current directory. Plan this task.${notes ? `\n\nA note from the owner: ${notes}` : ""}${projectContext(project)}${this.followUpNote(task)}${this.attachmentsNote(task.id)}`,
+      prompt: `Task ${task.id}: ${task.description}\n\nThe project "${project.name}" is your current directory. Plan this task.${notes ? `\n\nA note from the owner: ${notes}` : ""}${goalContext(this.d.db, task.goal_id)}${projectContext(project)}${this.followUpNote(task)}${this.attachmentsNote(task.id)}`,
       cwd: project.repo_path,
       extraDirs: this.attachmentDirs(task.id),
       tools: PLANNER_TOOLS,
@@ -266,6 +267,8 @@ export class Pipeline implements TaskDriver {
     if (plan) parts.push(`Plan from the planner:\n${plan.summary}\nSteps:\n${plan.open_items.map((s, i) => `${i + 1}. ${s}`).join("\n")}`);
     if (notes) parts.push(`The owner rejected the previous attempt with these notes. Address all of them:\n${notes}`);
     parts.push("Your current directory is the task's git worktree. Implement the task there.");
+    const goal = goalContext(this.d.db, task.goal_id).trim();
+    if (goal) parts.push(goal);
     const context = projectContext(project);
     if (context) parts.push(context.trim());
     const followUp = this.followUpNote(task).trim();

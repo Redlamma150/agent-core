@@ -132,3 +132,15 @@ CREATE TABLE IF NOT EXISTS agents (
   created_at  TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- M29: goals. Every task can serve one goal, and the agents get the goal's context (Paperclip-style).
+CREATE TABLE IF NOT EXISTS goals (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  title       TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  parent_id   INTEGER REFERENCES goals(id),
+  status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','done','archived')),
+  done_at     TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);

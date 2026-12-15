@@ -1,3 +1,4 @@
+import { TaskGoal } from "./Goals";
 import { useRef, useState } from "react";
 import { useApi, useConnected, useTick } from "../hooks";
 import { clock, useVoice, useVoiceAvailable } from "../lib/voice";
@@ -92,6 +93,7 @@ function TaskView({ base, reload }: { base: TaskRow; reload: () => void }) {
         <StatusPill status={t.status} label={planReview ? "תוכנית ממתינה לאישור" : undefined} reverted={!!t.reverted_at} paused={waitsForQuota(t)} />
         <h1 className="h1s">{taskTitle(t)}</h1>
         <div className="row wrap"><AiBadge model={t.ai} /><span className="muted"><bdi>{t.project_name}</bdi> · {formatNumber(t.tokens_used)} טוקנים</span></div>
+        {!trashed && <TaskGoal taskId={t.id} goalId={t.goal_id} goalTitle={t.goal_title} onChanged={reload} />}
       </div>
       <Stepper labels={STAGES} current={stage} status={t.status} />
 

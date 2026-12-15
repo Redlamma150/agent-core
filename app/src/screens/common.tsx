@@ -61,7 +61,7 @@ export function TaskCard({ t, now, queue }: { t: TaskRow; now: number; queue?: n
       </div>
       <div className="ttl clamp2">{taskTitle(t)}</div>
       {reason && <div className="reason clamp2">{reason}</div>}
-      <div className="row wrap"><AiBadge model={t.ai} /><span className="muted"><bdi>{t.project_name}</bdi> · <span className="mono">#{t.id}</span></span></div>
+      <div className="row wrap"><AiBadge model={t.ai} /><span className="muted"><bdi>{t.project_name}</bdi>{t.goal_title ? <> · {t.goal_title}</> : null} · <span className="mono">#{t.id}</span></span></div>
     </a>
   );
 }

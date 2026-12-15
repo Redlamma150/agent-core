@@ -22,6 +22,7 @@ export function TasksScreen() {
   return (
     <>
       <TopBar title="משימות">
+        <a className="iconbtn" href="#/goals" aria-label="יעדים"><Icon name="goals" /></a>
         <a className="iconbtn" href="#/team" aria-label="הצוות"><Icon name="team" /></a>
         <a className="iconbtn" href="#/settings" aria-label="הגדרות"><Icon name="settings" /></a>
       </TopBar>
