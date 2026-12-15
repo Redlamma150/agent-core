@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityLabel, GROUPS, relativeTime, stageOf, stepLabel, taskTitle, formatDate, parseDbDate, statusLabel } from "../app/src/lib/format.js";
+import { activityLabel, goalLine, goalPercent, GROUPS, relativeTime, stageOf, stepLabel, taskTitle, formatDate, parseDbDate, statusLabel } from "../app/src/lib/format.js";
 import { parseSse } from "../app/src/lib/sse.js";
 
 describe("parseSse", () => {
@@ -60,5 +60,18 @@ describe("task view helpers", () => {
     expect(stepLabel({ agent: "planner", status: "done", to_status: null })).toBe("התוכנית מוכנה");
     expect(taskTitle({ title: null, description: "שורה ראשונה\nשנייה" })).toBe("שורה ראשונה");
     expect(taskTitle({ title: "כותרת", description: "x" })).toBe("כותרת");
+  });
+});
+
+describe("goal progress", () => {
+  const g = (total: number, merged = 0, needs = 0, active = 0) => ({ total, merged, needs, active });
+  it("never divides by zero and rounds", () => {
+    expect([goalPercent(g(0)), goalPercent(g(3, 1)), goalPercent(g(2, 2))]).toEqual([0, 33, 100]);
+  });
+  it("says what is left in one line", () => {
+    expect(goalLine(g(0))).toBe("עוד אין משימות ביעד");
+    expect(goalLine(g(2, 2))).toBe("כל המשימות מוזגו");
+    expect(goalLine(g(4, 1, 1, 2))).toBe("אחת דורשת אותך · 2 בעבודה");
+    expect(goalLine(g(3, 1))).toBe("אין משימות בעבודה כרגע");
   });
 });

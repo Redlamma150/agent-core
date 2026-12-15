@@ -7,8 +7,9 @@ import { loadTemplate } from "../agents/templates.js";
 import type { Db } from "../db/index.js";
 import { readFileSync } from "node:fs";
 import type { ChatFile, ChatMediaService, MediaService } from "./media.js";
+import { GoalError, type GoalService } from "./goals.js";
 import type { TaskDriver } from "./pipeline.js";
-import type { TaskService } from "./tasks.js";
+import { NotFoundError, type TaskService } from "./tasks.js";
 
 export const SERVER_NAME = "ops";
 
@@ -45,13 +46,13 @@ const firstLine = (text: string) => (text.split("\n")[0] ?? "").trim().slice(0, 
  * no shell, no web, and deliberately no approve, reject, merge or delete. Approving stays a tap by the owner.
  * Everything it reads from tasks is data written by other agents, which the prompt tells it never to obey.
  */
-export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDriver; media?: MediaService }, actions: OperatorAction[], attached: ChatFile[] = []) {
-  const { db, tasks, driver, media } = deps;
+export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDriver; media?: MediaService; goals?: GoalService }, actions: OperatorAction[], attached: ChatFile[] = []) {
+  const { db, tasks, driver, media, goals } = deps;
   const taskRow = (id: number) =>
-    db.prepare("SELECT t.id, p.name AS project, t.title, t.description, t.status, t.tokens_used, t.updated_at, (SELECT summary FROM steps WHERE task_id = t.id AND to_status IN ('blocked','stopped') ORDER BY id DESC LIMIT 1) AS reason FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?").get(id) as
-      | { id: number; project: string; title: string | null; description: string; status: string; tokens_used: number; updated_at: string; reason: string | null }
+    db.prepare("SELECT t.id, p.name AS project, t.title, t.description, t.status, t.tokens_used, t.updated_at, (SELECT name FROM goals WHERE id = t.goal_id) AS goal, (SELECT summary FROM steps WHERE task_id = t.id AND to_status IN ('blocked','stopped') ORDER BY id DESC LIMIT 1) AS reason FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?").get(id) as
+      | { id: number; project: string; title: string | null; description: string; status: string; tokens_used: number; updated_at: string; goal: string | null; reason: string | null }
       | undefined;
-  const brief = (r: NonNullable<ReturnType<typeof taskRow>>) => ({ id: r.id, project: r.project, title: r.title ?? firstLine(r.description), status: r.status, tokens_used: r.tokens_used, updated_at: r.updated_at, reason: r.reason });
+  const brief = (r: NonNullable<ReturnType<typeof taskRow>>) => ({ id: r.id, project: r.project, title: r.title ?? firstLine(r.description), status: r.status, tokens_used: r.tokens_used, updated_at: r.updated_at, goal: r.goal, reason: r.reason });
 
   const handlers = {
     list_tasks: async (a: { status?: string; limit?: number }): Promise<ToolResult> => {
@@ -73,9 +74,25 @@ export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDr
       const since = (m: string) => db.prepare("SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens FROM llm_calls WHERE created_at >= datetime('now', ?)").get(m);
       return ok({ last_5h: since("-5 hours"), last_24h: since("-24 hours"), last_7d: since("-7 days") });
     },
-    create_task: async (a: { project_id: number; description: string; flagged?: boolean }): Promise<ToolResult> => {
+    list_goals: async (): Promise<ToolResult> =>
+      ok((goals?.list() ?? []).filter((g) => g.status === "active").map((g) => ({ id: g.id, name: g.name, success: g.success, total: g.total, merged: g.merged, waiting_for_owner: g.needs, in_work: g.active }))),
+    create_goal: async (a: { name: string; success?: string }): Promise<ToolResult> => {
+      if (!goals) return fail("goals are not available");
+      return ok({ created: goals.create({ name: a.name.trim(), success: a.success?.trim() }).id });
+    },
+    create_task: async (a: { project_id: number; description: string; flagged?: boolean; goal_id?: number }): Promise<ToolResult> => {
       if (!db.prepare("SELECT 1 FROM projects WHERE id = ?").get(a.project_id)) return fail(`project ${a.project_id} not found`);
+      if (a.goal_id !== undefined) {
+        try {
+          if (!goals) return fail("goals are not available");
+          goals.requireActive(a.goal_id);
+        } catch (err) {
+          if (err instanceof GoalError || err instanceof NotFoundError) return fail(err.message);
+          throw err;
+        }
+      }
       const task = tasks.create(a.project_id, a.description.trim(), a.flagged);
+      if (a.goal_id !== undefined) tasks.setGoal(task.id, a.goal_id); // before the agents start, so they see it
       // Files the owner sent with this message go with the new task, before the agents start and look for them.
       const copied: string[] = [];
       for (const f of attached) {
@@ -113,7 +130,7 @@ export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDr
 }
 
 /** The handlers as an in-process MCP server for the Agent SDK. */
-export function operatorServer(deps: { db: Db; tasks: TaskService; driver: TaskDriver; media?: MediaService }, actions: OperatorAction[], attached: ChatFile[] = []): McpSdkServerConfigWithInstance {
+export function operatorServer(deps: { db: Db; tasks: TaskService; driver: TaskDriver; media?: MediaService; goals?: GoalService }, actions: OperatorAction[], attached: ChatFile[] = []): McpSdkServerConfigWithInstance {
   const h = operatorTools(deps, actions, attached);
   return createSdkMcpServer({
     name: SERVER_NAME,
@@ -123,21 +140,23 @@ export function operatorServer(deps: { db: Db; tasks: TaskService; driver: TaskD
       tool("list_approvals", "Approval requests that are waiting for the owner.", {}, () => h.list_approvals()),
       tool("list_projects", "The registered projects (id and name).", {}, () => h.list_projects()),
       tool("usage", "Token usage over the last 5 hours, 24 hours and 7 days.", {}, () => h.usage()),
-      tool("create_task", "Start a new task in a project. Only when the owner clearly asked for work to be done. `flagged` runs it on the stronger model (for sensitive or complex work).", { project_id: z.number().int().positive(), description: z.string().min(1).max(5000), flagged: z.boolean().optional() }, (a) => h.create_task(a)),
+      tool("list_goals", "The owner's active goals with their progress. A goal can hold tasks from several projects.", {}, () => h.list_goals()),
+      tool("create_goal", "Create a goal. Only when the owner clearly asked for a new goal. `success` is what success looks like, in the owner's words.", { name: z.string().trim().min(1).max(80), success: z.string().max(500).optional() }, (a) => h.create_goal(a)),
+      tool("create_task", "Start a new task in a project. Only when the owner clearly asked for work to be done. `flagged` runs it on the stronger model (for sensitive or complex work).", { project_id: z.number().int().positive(), description: z.string().min(1).max(5000), flagged: z.boolean().optional(), goal_id: z.number().int().positive().optional().describe("An active goal this task serves, from list_goals") }, (a) => h.create_task(a)),
       tool("stop_task", "Stop a running task right away. Only when the owner asked.", { id: z.number().int().positive() }, (a) => h.stop_task(a)),
       tool("continue_task", "Continue a blocked or stopped task, optionally with a note for the agents. Only when the owner asked.", { id: z.number().int().positive(), note: z.string().max(2000).optional() }, (a) => h.continue_task(a)),
     ],
   });
 }
 
-export const TOOL_NAMES = ["list_tasks", "get_task", "list_approvals", "list_projects", "usage", "create_task", "stop_task", "continue_task"];
+export const TOOL_NAMES = ["list_tasks", "get_task", "list_approvals", "list_projects", "usage", "list_goals", "create_goal", "create_task", "stop_task", "continue_task"];
 
 /** The owner's free-text chat. One message at a time: each one is a full agent call and costs tokens. */
 export class OperatorService {
   private busy = false;
   private cwd: string;
 
-  constructor(private d: { db: Db; tasks: TaskService; driver: TaskDriver; runner: AgentRunner; media?: MediaService; chatMedia?: ChatMediaService }, workDir: string) {
+  constructor(private d: { db: Db; tasks: TaskService; driver: TaskDriver; runner: AgentRunner; media?: MediaService; chatMedia?: ChatMediaService; goals?: GoalService }, workDir: string) {
     this.cwd = workDir;
   }
 

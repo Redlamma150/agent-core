@@ -132,3 +132,13 @@ CREATE TABLE IF NOT EXISTS agents (
   created_at  TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- M29: goals. A goal holds tasks from any project (tasks.goal_id, added in db/index.ts) and is closed only by the owner.
+CREATE TABLE IF NOT EXISTS goals (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  success    TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','achieved','archived')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

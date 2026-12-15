@@ -3,6 +3,7 @@ import { ConnectedContext, LiveContext, useApi, useRoute } from "./hooks";
 import { api, consumeTokenFromHash, setUnauthorizedHandler, streamEvents, tokenStore } from "./lib/api";
 import { ApprovalDetailScreen, ApprovalsScreen } from "./screens/Approvals";
 import { ChatScreen } from "./screens/Chat";
+import { GoalScreen, GoalsScreen } from "./screens/Goals";
 import { InsightsScreen } from "./screens/Insights";
 import { LoginScreen } from "./screens/Login";
 import { NewTaskScreen } from "./screens/NewTask";
@@ -87,7 +88,8 @@ function screen(route: string, onLogout: () => void) {
   const query = new URLSearchParams(route.split("?")[1] ?? "");
   if (path === "/new") {
     const project = Number(query.get("project"));
-    return <NewTaskScreen projectId={project > 0 ? project : undefined} />;
+    const goal = Number(query.get("goal"));
+    return <NewTaskScreen projectId={project > 0 ? project : undefined} goalId={goal > 0 ? goal : undefined} />;
   }
   if (path === "/list/archived") return <ListScreen view="archived" />;
   if (path === "/list/trash") return <ListScreen view="trash" />;
@@ -97,6 +99,9 @@ function screen(route: string, onLogout: () => void) {
   if (approval?.[1]) return <ApprovalDetailScreen id={Number(approval[1])} />;
   if (path === "/approvals") return <ApprovalsScreen />;
   if (path === "/projects") return <ProjectsScreen />;
+  const goal = /^\/goals\/(\d+)$/.exec(path);
+  if (goal?.[1]) return <GoalScreen id={Number(goal[1])} />;
+  if (path === "/goals") return <GoalsScreen />;
   if (path === "/team") return <TeamScreen />;
   if (path === "/insights" || path === "/usage") return <InsightsScreen />;
   if (path === "/chat") return <ChatScreen ask={query.get("q") ?? undefined} />;

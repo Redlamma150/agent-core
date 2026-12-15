@@ -30,6 +30,8 @@ export function openDb(path: string): Db {
   ensureColumn(db, "tasks", "scheduled_for", "TEXT"); // M20: UTC time a scheduled task should start
   ensureColumn(db, "tasks", "revert_commit", "TEXT");
   ensureColumn(db, "attachments", "kind", "TEXT NOT NULL DEFAULT 'upload'"); // M16: 'screenshot' for pictures the core took itself
+  ensureColumn(db, "tasks", "goal_id", "INTEGER REFERENCES goals(id)"); // M29
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id)"); // here and not in schema.sql: the column must exist first
   return db;
 }
 

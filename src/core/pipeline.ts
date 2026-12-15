@@ -10,6 +10,7 @@ import type { MediaService } from "./media.js";
 import type { Approval, ApprovalService } from "./approvals.js";
 import type { BudgetService } from "./budget.js";
 import { MergeError, SecretFileError, type FileChange, type GitService } from "./git.js";
+import type { GoalService } from "./goals.js";
 import { RESUME_MARGIN_MS, type QuotaService } from "./quota.js";
 import type { ScreenshotService } from "./screenshots.js";
 import type { SettingsService } from "./settings.js";
@@ -56,7 +57,7 @@ export class Pipeline implements TaskDriver {
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
-    private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; team?: TeamService; quota?: QuotaService; timeoutMs?: number },
+    private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; team?: TeamService; goals?: GoalService; quota?: QuotaService; timeoutMs?: number },
     private log: (line: string) => void = console.log,
   ) {}
 
@@ -146,8 +147,9 @@ export class Pipeline implements TaskDriver {
     const { tasks } = this.d;
     const source = tasks.get(taskId);
     const copy = tasks.create(source.project_id, source.description, source.flagged === 1, null, source.review_plan === 1);
+    if (source.goal_id !== null) tasks.setGoal(copy.id, source.goal_id);
     this.start(copy.id);
-    return copy;
+    return tasks.get(copy.id);
   }
 
   /** Approve merges the branch first: if the merge fails, the approval stays pending and the error reaches the owner. */
@@ -239,7 +241,7 @@ export class Pipeline implements TaskDriver {
       taskId: task.id,
       role: "planner",
       systemPrompt: loadTemplate("planner"),
-      prompt: `Task ${task.id}: ${task.description}\n\nThe project "${project.name}" is your current directory. Plan this task.${notes ? `\n\nA note from the owner: ${notes}` : ""}${projectContext(project)}${this.followUpNote(task)}${this.attachmentsNote(task.id)}`,
+      prompt: `Task ${task.id}: ${task.description}\n\nThe project "${project.name}" is your current directory. Plan this task.${notes ? `\n\nA note from the owner: ${notes}` : ""}${projectContext(project)}${this.d.goals?.promptNote(task) ?? ""}${this.followUpNote(task)}${this.attachmentsNote(task.id)}`,
       cwd: project.repo_path,
       extraDirs: this.attachmentDirs(task.id),
       tools: PLANNER_TOOLS,
@@ -268,6 +270,8 @@ export class Pipeline implements TaskDriver {
     parts.push("Your current directory is the task's git worktree. Implement the task there.");
     const context = projectContext(project);
     if (context) parts.push(context.trim());
+    const goal = this.d.goals?.promptNote(task).trim();
+    if (goal) parts.push(goal);
     const followUp = this.followUpNote(task).trim();
     if (followUp) parts.push(followUp);
     const attached = this.attachmentsNote(task.id).trim();
