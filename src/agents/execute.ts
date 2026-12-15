@@ -1,5 +1,6 @@
 import type { BudgetService } from "../core/budget.js";
 import type { SettingsService } from "../core/settings.js";
+import type { TeamService } from "../core/team.js";
 import type { TaskService } from "../core/tasks.js";
 import type { Handoff } from "./contract.js";
 import { MIN_CONFIDENCE, route } from "./router.js";
@@ -26,7 +27,7 @@ export function shortReason(summary: string, max = 90): string {
  * Escalations and budget warnings are written to the task's step log.
  */
 export async function executeAgent(
-  deps: { tasks: TaskService; runner: AgentRunner; budget: BudgetService; settings?: SettingsService },
+  deps: { tasks: TaskService; runner: AgentRunner; budget: BudgetService; settings?: SettingsService; team?: TeamService },
   req: Omit<RunRequest, "model" | "escalated" | "taskId"> & {
     taskId: number;
     /**
@@ -37,7 +38,7 @@ export async function executeAgent(
     salvage?: (handoff: Handoff) => Promise<boolean>;
   },
 ): Promise<Outcome> {
-  const { tasks, runner, budget, settings } = deps;
+  const { tasks, runner, budget, settings, team } = deps;
   const id = req.taskId;
   let lastConfidence: number | undefined;
 
@@ -46,6 +47,11 @@ export async function executeAgent(
     const task = tasks.get(id);
     if (task.status === "stopped") return { kind: "stopped", reason: "stopped by owner" };
     if (task.status === "blocked") return { kind: "blocked", reasons: ["blocked while running (time limit)"] };
+    if (team?.isPaused(req.role)) {
+      const name = team.get(req.role).name;
+      tasks.transition(id, "blocked", `${req.role} is paused by the owner`, `ה${name} מושהה במסך הצוות. החזר אותו לעבודה ולחץ "המשך".`);
+      return { kind: "blocked", reasons: [`${req.role} is paused`] };
+    }
 
     const decision = route({ role: req.role, consecutiveFailures: task.failures, escalations: task.escalations, flagged: task.flagged === 1, lastConfidence, modelOverride: settings?.roleModel(req.role) });
     if (decision.action === "block") {

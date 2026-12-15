@@ -18,6 +18,8 @@ import { RESUME_MARGIN_MS, type QuotaService } from "../core/quota.js";
 import { nextNight } from "../core/scheduler.js";
 import { registerProject } from "../core/projects.js";
 import type { SettingsService } from "../core/settings.js";
+import { MEMBER_MODELS, TeamError, type TeamService } from "../core/team.js";
+import { AGENT_ROLES } from "../agents/contract.js";
 import { InvalidActionError, InvalidTransitionError, NotFoundError, type TaskService } from "../core/tasks.js";
 
 const notImplemented = (reply: FastifyReply, milestone: string) =>
@@ -40,6 +42,13 @@ const createTaskBody = z.object({ project_id: z.number().int().positive(), descr
 const editTaskBody = z.object({ title: z.string().trim().min(1).max(80).optional(), description: z.string().trim().min(1).max(5000).optional() }).refine((b) => b.title !== undefined || b.description !== undefined, "nothing to change");
 const followUpBody = z.object({ note: z.string().trim().min(1).max(5000), hold: z.boolean().optional() });
 const continueBody = z.object({ note: z.string().trim().max(5000).optional() });
+const memberBody = z.object({
+  name: z.string().trim().min(1).max(40).optional(),
+  title: z.string().trim().max(60).optional(),
+  reports_to: z.enum(AGENT_ROLES).nullable().optional(),
+  status: z.enum(["active", "paused"]).optional(),
+  model: z.enum(MEMBER_MODELS).nullable().optional(),
+}).refine((b) => Object.keys(b).length > 0, "nothing to change");
 const decisionBody = z.object({ decision: z.enum(["approve", "reject"]), note: z.string().max(5000).optional(), stash: z.boolean().optional() });
 
 export interface Services {
@@ -58,9 +67,10 @@ export interface Services {
   quota?: QuotaService;
   preview?: PreviewService;
   chatMedia?: ChatMediaService;
+  team?: TeamService;
 }
 
-export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia }: Services): void {
+export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team }: Services): void {
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof NotFoundError) return reply.code(404).send({ error: "not_found" });
     if (err instanceof MergeError) return reply.code(409).send({ error: "merge_failed", message: err.message, reason: err.reason });
@@ -73,6 +83,7 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
     if (err instanceof PreviewError) return reply.code(422).send({ error: "preview_failed", message: err.message });
     if (err instanceof TranscribeError) return reply.code(422).send({ error: "transcribe_failed", message: err.message });
     if (err instanceof UnknownInsightError) return reply.code(404).send({ error: "not_found" });
+    if (err instanceof TeamError) return reply.code(409).send({ error: "conflict", message: err.message });
     if (err instanceof MediaError) return reply.code(400).send({ error: "media", message: err.message });
     if (err instanceof LocalActionError) return reply.code(501).send({ error: "local_unavailable", message: err.message });
     if (err instanceof Error && "statusCode" in err && err.statusCode === 413) return reply.code(413).send({ error: "media", message: "הקובץ גדול מדי (עד 15MB)." });
@@ -343,6 +354,14 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
 
   app.get("/projects/active", async (_req, reply) => notImplemented(reply, "M6"));
   app.post("/projects/active", async (_req, reply) => notImplemented(reply, "M6"));
+
+  app.get("/team", async () => team?.list() ?? []);
+  app.patch<{ Params: { role: string } }>("/team/:role", async (req, reply) => {
+    if (!team) return notImplemented(reply, "M28");
+    const role = z.enum(AGENT_ROLES).safeParse(req.params.role);
+    if (!role.success) return reply.code(404).send({ error: "not_found" });
+    return team.update(role.data, memberBody.parse(req.body));
+  });
 
   app.get("/insights", async () => insights?.list() ?? []);
   for (const path of ["apply", "unapply"] as const) {
