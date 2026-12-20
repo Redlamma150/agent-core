@@ -14,6 +14,7 @@ import { AUDIO_MIME, MAX_AUDIO_BYTES, looksLikeAudio, TranscribeError, type Tran
 import { UnknownInsightError, type InsightService } from "../core/insights.js";
 import { PreviewError, type PreviewInfo, type PreviewService } from "../core/preview.js";
 import { GOAL_STATUSES, GoalError, type GoalService } from "../core/goals.js";
+import { MAX_COMMENT, type CommentService } from "../core/comments.js";
 import { findEntry } from "../core/screenshots.js";
 import { RESUME_MARGIN_MS, type QuotaService } from "../core/quota.js";
 import { nextNight } from "../core/scheduler.js";
@@ -27,7 +28,12 @@ const notImplemented = (reply: FastifyReply, milestone: string) =>
   reply.code(501).send({ error: "not_implemented", milestone });
 
 const TASK_COLUMNS =
-  "t.id, t.project_id, p.name AS project_name, t.title, t.description, t.status, t.branch, t.tokens_used, t.token_extra, t.flagged, t.archived_at, t.deleted_at, t.reverted_at, t.scheduled_for, t.pause_reason, t.parent_task_id, t.review_plan, t.goal_id, g.name AS goal_name, t.created_at, t.updated_at";
+  "t.id, t.project_id, p.name AS project_name, t.title, t.description, t.status, t.branch, t.tokens_used, t.token_extra, t.flagged, t.archived_at, t.deleted_at, t.reverted_at, t.scheduled_for, t.pause_reason, t.parent_task_id, t.review_plan, t.goal_id, g.name AS goal_name, t.split_parent_id, " +
+  "(SELECT COUNT(*) FROM tasks s WHERE s.split_parent_id = t.id AND s.deleted_at IS NULL) AS subtasks_total, " +
+  "(SELECT COUNT(*) FROM tasks s WHERE s.split_parent_id = t.id AND s.deleted_at IS NULL AND s.status = 'merged' AND s.reverted_at IS NULL) AS subtasks_merged, " +
+  // Who has the ball (Paperclip's single assignee), from the stage: the planner, the builder, or the owner.
+  "CASE WHEN t.status IN ('received','planning') THEN 'planner' WHEN t.status = 'in_progress' THEN 'builder' WHEN t.status IN ('awaiting_approval','blocked','stopped') THEN 'owner' END AS assignee, " +
+  "t.created_at, t.updated_at";
 const TASK_FROM = "FROM tasks t JOIN projects p ON p.id = t.project_id LEFT JOIN goals g ON g.id = t.goal_id";
 /** Why a blocked or stopped task stopped: the summary of the step that moved it there. */
 /** The model that did the task's work: the builder's latest call, otherwise any latest call. Always a Claude model for now. */
@@ -52,6 +58,8 @@ const memberBody = z.object({
 }).refine((b) => Object.keys(b).length > 0, "nothing to change");
 const goalBody = z.object({ name: z.string().trim().min(1).max(80), success: z.string().trim().max(500).optional() });
 const goalPatchBody = goalBody.partial().extend({ status: z.enum(GOAL_STATUSES).optional() }).refine((b) => Object.keys(b).length > 0, "nothing to change");
+const commentBody = z.object({ body: z.string().trim().min(1).max(MAX_COMMENT) });
+const subtaskBody = z.object({ description: z.string().trim().min(1).max(5000), hold: z.boolean().optional() });
 const taskGoalBody = z.object({ goal_id: z.number().int().positive().nullable() });
 const decisionBody = z.object({ decision: z.enum(["approve", "reject"]), note: z.string().max(5000).optional(), stash: z.boolean().optional() });
 
@@ -73,9 +81,10 @@ export interface Services {
   chatMedia?: ChatMediaService;
   team?: TeamService;
   goals?: GoalService;
+  comments?: CommentService;
 }
 
-export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team, goals }: Services): void {
+export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team, goals, comments }: Services): void {
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof NotFoundError) return reply.code(404).send({ error: "not_found" });
     if (err instanceof MergeError) return reply.code(409).send({ error: "merge_failed", message: err.message, reason: err.reason });
@@ -371,6 +380,32 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
     const role = z.enum(AGENT_ROLES).safeParse(req.params.role);
     if (!role.success) return reply.code(404).send({ error: "not_found" });
     return team.update(role.data, memberBody.parse(req.body));
+  });
+
+  app.get<{ Params: { id: string } }>("/tasks/:id/comments", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    return comments?.list(id) ?? [];
+  });
+  app.post<{ Params: { id: string } }>("/tasks/:id/comments", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    if (!comments) return notImplemented(reply, "M30");
+    return reply.code(201).send(comments.add(id, "owner", commentBody.parse(req.body).body));
+  });
+  app.get<{ Params: { id: string } }>("/tasks/:id/subtasks", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    tasks.get(id);
+    return db.prepare(`SELECT ${TASK_COLUMNS}, ${REASON}, ${AI} ${TASK_FROM} WHERE t.split_parent_id = ? AND t.deleted_at IS NULL ORDER BY t.id`).all(id);
+  });
+  app.post<{ Params: { id: string } }>("/tasks/:id/subtasks", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    const body = subtaskBody.parse(req.body);
+    const child = tasks.createSubtask(id, body.description);
+    if (!body.hold) driver.start(child.id);
+    return reply.code(201).send(oneTask(child.id));
   });
 
   app.get("/goals", async () => goals?.list() ?? []);

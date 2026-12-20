@@ -7,6 +7,7 @@ import { AiBadge, InnerBar, Sheet, StatusPill, Stepper } from "../ui";
 import { useUndo } from "../undo";
 import { errorText, State } from "./common";
 import { PickGoalSheet } from "./Goals";
+import { AssigneeLine, Conversation, Subtasks } from "./Conversation";
 import { TaskGallery } from "./media";
 import { AnnotatorSheet, loadMarkSource, type MarkSource } from "./Annotate";
 import { AttachmentChips, MAX_FILES } from "./media";
@@ -17,7 +18,7 @@ interface StepRow { id: number; agent: string; status: string; from_status: stri
 interface ApprovalRow { id: number; task_id: number; kind: "plan" | "work"; request_text: string; reminders_sent: number; created_at: string }
 
 type Act = (path: string, method?: string, body?: unknown) => Promise<void>;
-const TABS = [["overview", "סקירה"], ["preview", "תצוגה"], ["gallery", "גלריה"], ["history", "היסטוריה"]] as const;
+const TABS = [["overview", "סקירה"], ["talk", "שיחה"], ["preview", "תצוגה"], ["gallery", "גלריה"], ["history", "היסטוריה"]] as const;
 type TabKey = (typeof TABS)[number][0];
 
 export function TaskScreen({ id }: { id: number }) {
@@ -93,7 +94,7 @@ function TaskView({ base, reload }: { base: TaskRow; reload: () => void }) {
       <div className="group">
         <StatusPill status={t.status} label={planReview ? "תוכנית ממתינה לאישור" : undefined} reverted={!!t.reverted_at} paused={waitsForQuota(t)} />
         <h1 className="h1s">{taskTitle(t)}</h1>
-        <div className="row wrap"><AiBadge model={t.ai} /><span className="muted"><bdi>{t.project_name}</bdi> · {formatNumber(t.tokens_used)} טוקנים</span></div>
+        <div className="row wrap"><AiBadge model={t.ai} /><span className="muted"><bdi>{t.project_name}</bdi> · {formatNumber(t.tokens_used)} טוקנים</span><AssigneeLine assignee={t.assignee} /></div>
       </div>
       <Stepper labels={STAGES} current={stage} status={t.status} />
 
@@ -190,6 +191,7 @@ function TaskView({ base, reload }: { base: TaskRow; reload: () => void }) {
               <FeedList rows={[...feed.data].reverse()} />
             </div>
           )}
+          <Subtasks t={t} />
           <div className="card">
             <div className="row between">
               <h2 className="h2">יעד</h2>
@@ -210,6 +212,8 @@ function TaskView({ base, reload }: { base: TaskRow; reload: () => void }) {
           </div>
         </>
       )}
+
+      {tab === "talk" && <Conversation taskId={t.id} closed={trashed || t.status === "merged"} />}
 
       {tab === "preview" && !["merged"].includes(t.status) && !trashed && <LiveEnvironment taskId={t.id} />}
 

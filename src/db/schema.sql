@@ -142,3 +142,14 @@ CREATE TABLE IF NOT EXISTS goals (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- M30: a conversation on each task (owner and agents), Paperclip-style. Subtasks link to their parent
+-- through tasks.split_parent_id (added in db/index.ts).
+CREATE TABLE IF NOT EXISTS task_comments (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id    INTEGER NOT NULL REFERENCES tasks(id),
+  author     TEXT NOT NULL CHECK (author IN ('owner','operator','planner','builder','tester','red_team','system')),
+  body       TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_comments_task ON task_comments(task_id, id);

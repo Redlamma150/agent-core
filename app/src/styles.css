@@ -230,3 +230,9 @@ select.field { appearance: auto; }
 
 /* M29: goals */
 .nowrap { white-space: nowrap; flex: none; }
+
+/* M30: the conversation on a task. The owner's messages sit on the start side (right, in RTL), the agents' opposite. */
+.thread { display: flex; flex-direction: column; gap: 8px; }
+.bubble { background: var(--surface-muted); border-radius: 14px; padding: 10px 12px; max-width: 92%; align-self: flex-end; display: flex; flex-direction: column; gap: 4px; }
+.bubble.mine { background: var(--accent-soft); align-self: flex-start; }
+.bubble .txt { margin: 0; }
