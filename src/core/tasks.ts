@@ -62,6 +62,8 @@ export interface Task {
   token_extra: number;
   /** The goal this task belongs to, or null. */
   goal_id: number | null;
+  /** The task this one is a subtask of (M30), or null. */
+  split_parent_id: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -69,7 +71,7 @@ export interface Task {
 /** SQLite's own UTC text format, which the rest of the schema uses. */
 export const sqliteTime = (d: Date): string => d.toISOString().slice(0, 19).replace("T", " ");
 
-const TASK_COLS = "id, project_id, description, status, branch, base_branch, tokens_used, failures, escalations, flagged, title, archived_at, deleted_at, reverted_at, scheduled_for, pause_reason, parent_task_id, review_plan, token_extra, goal_id, created_at, updated_at";
+const TASK_COLS = "id, project_id, description, status, branch, base_branch, tokens_used, failures, escalations, flagged, title, archived_at, deleted_at, reverted_at, scheduled_for, pause_reason, parent_task_id, review_plan, token_extra, goal_id, split_parent_id, created_at, updated_at";
 
 export class TaskService {
   constructor(private db: Db, private bus?: EventBus) {}
@@ -153,6 +155,21 @@ export class TaskService {
   }
 
   /** Attaches the task to a goal, or detaches it with null. Agents see the change from their next run. */
+  /**
+   * A subtask: same project, goal and sensitivity as its parent, linked by split_parent_id. Subtasks nest one level
+   * only, so a parent is never itself a subtask. The parent keeps its own status and is never changed by this.
+   */
+  createSubtask(parentId: number, description: string): Task {
+    const parent = this.get(parentId);
+    if (parent.deleted_at) throw new InvalidActionError("cannot add a subtask to a task in the trash");
+    if (parent.split_parent_id !== null) throw new InvalidActionError("a subtask cannot have subtasks of its own");
+    const task = this.create(parent.project_id, description, parent.flagged === 1);
+    this.db.prepare("UPDATE tasks SET split_parent_id = ?, goal_id = ? WHERE id = ?").run(parentId, parent.goal_id, task.id);
+    this.note(task.id, "subtask", `תת משימה של #${parentId}`);
+    this.note(parentId, "subtask_added", `נוספה תת משימה #${task.id}`);
+    return this.changed(task.id);
+  }
+
   setGoal(id: number, goalId: number | null): Task {
     const task = this.get(id);
     if (task.goal_id === goalId) return task;

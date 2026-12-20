@@ -15,6 +15,7 @@ import { RESUME_MARGIN_MS, type QuotaService } from "./quota.js";
 import type { ScreenshotService } from "./screenshots.js";
 import type { SettingsService } from "./settings.js";
 import type { TeamService } from "./team.js";
+import { subtaskNote, type CommentService } from "./comments.js";
 import { runTests } from "./verify.js";
 import { InvalidActionError, type Task, type TaskService } from "./tasks.js";
 
@@ -57,7 +58,7 @@ export class Pipeline implements TaskDriver {
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
-    private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; team?: TeamService; goals?: GoalService; quota?: QuotaService; timeoutMs?: number },
+    private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; team?: TeamService; goals?: GoalService; comments?: CommentService; quota?: QuotaService; timeoutMs?: number },
     private log: (line: string) => void = console.log,
   ) {}
 
@@ -148,6 +149,7 @@ export class Pipeline implements TaskDriver {
     const source = tasks.get(taskId);
     const copy = tasks.create(source.project_id, source.description, source.flagged === 1, null, source.review_plan === 1);
     if (source.goal_id !== null) tasks.setGoal(copy.id, source.goal_id);
+    if (source.split_parent_id !== null) this.d.db.prepare("UPDATE tasks SET split_parent_id = ? WHERE id = ?").run(source.split_parent_id, copy.id);
     this.start(copy.id);
     return tasks.get(copy.id);
   }
@@ -241,7 +243,7 @@ export class Pipeline implements TaskDriver {
       taskId: task.id,
       role: "planner",
       systemPrompt: loadTemplate("planner"),
-      prompt: `Task ${task.id}: ${task.description}\n\nThe project "${project.name}" is your current directory. Plan this task.${notes ? `\n\nA note from the owner: ${notes}` : ""}${projectContext(project)}${this.d.goals?.promptNote(task) ?? ""}${this.followUpNote(task)}${this.attachmentsNote(task.id)}`,
+      prompt: `Task ${task.id}: ${task.description}\n\nThe project "${project.name}" is your current directory. Plan this task.${notes ? `\n\nA note from the owner: ${notes}` : ""}${projectContext(project)}${this.d.goals?.promptNote(task) ?? ""}${subtaskNote(this.d.db, task)}${this.d.comments?.promptNote(task.id) ?? ""}${this.followUpNote(task)}${this.attachmentsNote(task.id)}`,
       cwd: project.repo_path,
       extraDirs: this.attachmentDirs(task.id),
       tools: PLANNER_TOOLS,
@@ -255,6 +257,7 @@ export class Pipeline implements TaskDriver {
     this.d.db
       .prepare("INSERT INTO steps (task_id, agent, status, summary, handoff) VALUES (?, 'planner', 'done', ?, ?)")
       .run(task.id, out.handoff.summary, JSON.stringify(out.handoff));
+    this.d.comments?.add(task.id, "planner", planComment(out.handoff));
     return out.handoff;
   }
 
@@ -272,6 +275,10 @@ export class Pipeline implements TaskDriver {
     if (context) parts.push(context.trim());
     const goal = this.d.goals?.promptNote(task).trim();
     if (goal) parts.push(goal);
+    const sub = subtaskNote(this.d.db, task).trim();
+    if (sub) parts.push(sub);
+    const talk = this.d.comments?.promptNote(task.id).trim();
+    if (talk) parts.push(talk);
     const followUp = this.followUpNote(task).trim();
     if (followUp) parts.push(followUp);
     const attached = this.attachmentsNote(task.id).trim();
@@ -318,6 +325,7 @@ export class Pipeline implements TaskDriver {
     const shots = await this.capture(task.id, { repo: project.repo_path, base: prepared.base, worktree: prepared.worktree, changedFiles: files });
     if (shots) lines.push(shots);
     if (plan?.needs_approval) lines.push("המתכנן סימן את המשימה כרגישה, כדאי לבדוק היטב לפני אישור.");
+    this.d.comments?.add(task.id, "builder", out.handoff.summary || "סיימתי את העבודה.");
     approvals.request(task.id, lines.join("\n"));
   }
 
@@ -451,4 +459,10 @@ export function projectContext(project: { repo_path: string; context_file: strin
   if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return "";
   const text = readFileSync(file, "utf8").slice(0, MAX_CONTEXT_CHARS);
   return `\n\nProject context (${project.context_file}). Follow its rules:\n---\n${text}\n---`;
+}
+
+/** The planner's comment on the task: its summary and its steps, as the owner reads them in the conversation. */
+export function planComment(plan: Handoff): string {
+  const steps = plan.open_items.map((s, i) => `${i + 1}. ${s}`).join("\n");
+  return steps ? `${plan.summary}\n\n${steps}` : plan.summary;
 }

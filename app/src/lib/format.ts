@@ -54,6 +54,12 @@ export interface TaskRow {
   /** The goal the task belongs to, or null. */
   goal_id: number | null;
   goal_name: string | null;
+  /** The task this one is a subtask of (M30), and a parent's subtask counts. */
+  split_parent_id: number | null;
+  subtasks_total?: number;
+  subtasks_merged?: number;
+  /** Who has the ball: "planner", "builder", "owner", or null when merged. */
+  assignee?: string | null;
   /** 1 when the owner wants to approve the plan before building. */
   review_plan: number;
   created_at: string;
@@ -187,6 +193,8 @@ const NOTE_LABELS: Record<string, string> = {
   owner_note: "ההערה שלך",
   edited: "הטקסט נערך",
   goal_changed: "היעד השתנה",
+  subtask: "נוצרה כתת משימה",
+  subtask_added: "נוספה תת משימה",
   tests_passed: "בדיקות הפרויקט עברו",
   tests_failed: "בדיקות הפרויקט נכשלו",
   screenshots_taken: "צילומי לפני ואחרי מוכנים",

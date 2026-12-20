@@ -31,6 +31,7 @@ export function openDb(path: string): Db {
   ensureColumn(db, "tasks", "revert_commit", "TEXT");
   ensureColumn(db, "attachments", "kind", "TEXT NOT NULL DEFAULT 'upload'"); // M16: 'screenshot' for pictures the core took itself
   ensureColumn(db, "tasks", "goal_id", "INTEGER REFERENCES goals(id)"); // M29
+  ensureColumn(db, "tasks", "split_parent_id", "INTEGER REFERENCES tasks(id)"); // M30: the task this one is a subtask of
   db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id)"); // here and not in schema.sql: the column must exist first
   return db;
 }
