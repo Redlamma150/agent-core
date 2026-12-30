@@ -20,6 +20,20 @@ export interface QuotaWindow {
   /** Share of the window used, 0 to 100. */
   percent: number;
   resets_at: string;
+  /** When the runtime last reported this window: the numbers are only as fresh as the last agent run. */
+  updated_at?: string;
+  /** The share above which the system starts no new work in this window, so the owner keeps room for Claude Code. */
+  ceiling?: number;
+}
+
+/** Defaults for the ceilings: the system stops starting work at these shares of each window. */
+export const DEFAULT_CEILING: Record<WindowKind, number> = { five_hour: 70, seven_day: 85 };
+
+export interface CeilingHit {
+  kind: WindowKind;
+  percent: number;
+  ceiling: number;
+  resets_at: Date;
 }
 export interface QuotaSnapshot {
   five_hour: QuotaWindow | null;
@@ -92,14 +106,40 @@ export class QuotaService {
   }
 
   snapshot(now = new Date()): QuotaSnapshot {
-    const rows = this.db.prepare("SELECT kind, percent, resets_at FROM quota_windows").all() as { kind: WindowKind; percent: number; resets_at: string }[];
+    const rows = this.db.prepare("SELECT kind, percent, resets_at, updated_at FROM quota_windows").all() as { kind: WindowKind; percent: number; resets_at: string; updated_at: string }[];
     const out: QuotaSnapshot = { five_hour: null, seven_day: null, blocked_until: this.blockedUntil(now)?.toISOString() ?? null };
     for (const r of rows) {
       const reset = fromSqlite(r.resets_at);
       // A window that already reset says nothing about the new one: unknown until the next report.
-      if (reset.getTime() > now.getTime()) out[r.kind] = { percent: r.percent, resets_at: reset.toISOString() };
+      if (reset.getTime() > now.getTime()) out[r.kind] = { percent: r.percent, resets_at: reset.toISOString(), updated_at: fromSqlite(r.updated_at).toISOString(), ceiling: this.ceiling(r.kind) };
     }
     return out;
+  }
+
+  /** The share of a window (0 to 100) above which no new work starts. 100 means no ceiling. */
+  ceiling(kind: WindowKind): number {
+    const raw = this.settings.get(`quota.ceiling.${kind}`);
+    const n = raw === null ? DEFAULT_CEILING[kind] : Number(raw);
+    return Number.isFinite(n) && n >= 10 && n <= 100 ? n : DEFAULT_CEILING[kind];
+  }
+  setCeiling(kind: WindowKind, percent: number | null): void {
+    this.settings.set(`quota.ceiling.${kind}`, percent === null || percent === DEFAULT_CEILING[kind] ? null : String(percent));
+  }
+
+  /**
+   * The window that is at or over its ceiling, if any, with the later reset when both are. New work waits until then;
+   * the runtime's numbers include the owner's own Claude Code use, which is exactly what the ceiling protects.
+   */
+  overCeiling(now = new Date()): CeilingHit | null {
+    const snap = this.snapshot(now);
+    let hit: CeilingHit | null = null;
+    for (const kind of KINDS) {
+      const w = snap[kind];
+      if (!w || w.ceiling === undefined || w.ceiling >= 100 || w.percent < w.ceiling) continue;
+      const reset = new Date(w.resets_at);
+      if (!hit || reset.getTime() > hit.resets_at.getTime()) hit = { kind, percent: w.percent, ceiling: w.ceiling, resets_at: reset };
+    }
+    return hit;
   }
 
   /** When the 5 hour window resets, if it is known and still ahead. */

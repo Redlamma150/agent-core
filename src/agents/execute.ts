@@ -1,4 +1,5 @@
 import type { BudgetService } from "../core/budget.js";
+import { nextMonth, type MonthlyBudgets } from "../core/budgets.js";
 import type { SettingsService } from "../core/settings.js";
 import type { TeamService } from "../core/team.js";
 import type { TaskService } from "../core/tasks.js";
@@ -10,8 +11,11 @@ export type Outcome =
   | { kind: "completed"; handoff: Handoff }
   | { kind: "blocked"; reasons: string[]; handoff?: Handoff }
   | { kind: "stopped"; reason: string }
-  /** The subscription quota is used up. The task waits until then; nothing counts as a failure. */
-  | { kind: "paused"; until: Date };
+  /**
+   * The task waits until then; nothing counts as a failure. "quota": the subscription refused the call. "budget": a
+   * monthly budget of the agent or the goal is used up (`detail` names it).
+   */
+  | { kind: "paused"; until: Date; reason?: "quota" | "budget"; detail?: string };
 
 /** Safety net: every loop iteration either returns, adds a failure or uses an escalation, so this is never reached in practice. */
 const MAX_ATTEMPTS = 12;
@@ -27,7 +31,7 @@ export function shortReason(summary: string, max = 90): string {
  * Escalations and budget warnings are written to the task's step log.
  */
 export async function executeAgent(
-  deps: { tasks: TaskService; runner: AgentRunner; budget: BudgetService; settings?: SettingsService; team?: TeamService },
+  deps: { tasks: TaskService; runner: AgentRunner; budget: BudgetService; settings?: SettingsService; team?: TeamService; budgets?: MonthlyBudgets },
   req: Omit<RunRequest, "model" | "escalated" | "taskId"> & {
     taskId: number;
     /**
@@ -38,7 +42,7 @@ export async function executeAgent(
     salvage?: (handoff: Handoff) => Promise<boolean>;
   },
 ): Promise<Outcome> {
-  const { tasks, runner, budget, settings, team } = deps;
+  const { tasks, runner, budget, settings, team, budgets } = deps;
   const id = req.taskId;
   let lastConfidence: number | undefined;
 
@@ -52,6 +56,9 @@ export async function executeAgent(
       tasks.transition(id, "blocked", `${req.role} is paused by the owner`, `ה${name} מושהה במסך הצוות. החזר אותו לעבודה ולחץ "המשך".`);
       return { kind: "blocked", reasons: [`${req.role} is paused`] };
     }
+
+    const monthly = budgets?.check(id, req.role);
+    if (monthly?.state === "stop") return { kind: "paused", until: nextMonth(new Date()), reason: "budget", detail: monthly.line?.name };
 
     const decision = route({ role: req.role, consecutiveFailures: task.failures, escalations: task.escalations, flagged: task.flagged === 1, lastConfidence, modelOverride: settings?.roleModel(req.role) });
     if (decision.action === "block") {

@@ -15,6 +15,7 @@ import { UnknownInsightError, type InsightService } from "../core/insights.js";
 import { PreviewError, type PreviewInfo, type PreviewService } from "../core/preview.js";
 import { GOAL_STATUSES, GoalError, type GoalService } from "../core/goals.js";
 import { CADENCES, RoutineError, type RoutineService } from "../core/routines.js";
+import type { MonthlyBudgets } from "../core/budgets.js";
 import { MAX_COMMENT, type CommentService } from "../core/comments.js";
 import { findEntry } from "../core/screenshots.js";
 import { RESUME_MARGIN_MS, type QuotaService } from "../core/quota.js";
@@ -22,7 +23,7 @@ import { nextNight } from "../core/scheduler.js";
 import { registerProject } from "../core/projects.js";
 import type { SettingsService } from "../core/settings.js";
 import { MEMBER_MODELS, TeamError, type TeamService } from "../core/team.js";
-import { AGENT_ROLES } from "../agents/contract.js";
+import { AGENT_ROLES, type AgentRole } from "../agents/contract.js";
 import { InvalidActionError, InvalidTransitionError, NotFoundError, type TaskService } from "../core/tasks.js";
 
 const notImplemented = (reply: FastifyReply, milestone: string) =>
@@ -87,9 +88,10 @@ export interface Services {
   goals?: GoalService;
   comments?: CommentService;
   routines?: RoutineService;
+  budgets?: MonthlyBudgets;
 }
 
-export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team, goals, comments, routines }: Services): void {
+export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team, goals, comments, routines, budgets }: Services): void {
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof NotFoundError) return reply.code(404).send({ error: "not_found" });
     if (err instanceof MergeError) return reply.code(409).send({ error: "merge_failed", message: err.message, reason: err.reason });
@@ -491,6 +493,8 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
     review_rounds: settings?.reviewRounds() ?? 0,
     run_parallel: Number(settings?.get("run.parallel") ?? 1),
     wake_on_comment: settings?.get("wake.on_comment") !== "off",
+    ceiling_five_hour: quota?.ceiling("five_hour") ?? 100,
+    ceiling_seven_day: quota?.ceiling("seven_day") ?? 100,
   });
   app.get("/settings", async () => ({ auto_stash: settings?.autoStash() ?? false, auto_resume: quota?.autoResume() ?? true, night_hour: nightHour, transcribe: (await transcribe?.available()) ?? false, ...review() }));
   // A recording in, its text out. The audio is never stored.
@@ -512,7 +516,11 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
       review_rounds: z.number().int().min(0).max(3).optional(),
       run_parallel: z.number().int().min(1).max(MAX_PARALLEL).optional(),
       wake_on_comment: z.boolean().optional(),
+      ceiling_five_hour: z.number().int().min(10).max(100).optional(),
+      ceiling_seven_day: z.number().int().min(10).max(100).optional(),
     }).parse(req.body);
+    if (body.ceiling_five_hour !== undefined) quota?.setCeiling("five_hour", body.ceiling_five_hour);
+    if (body.ceiling_seven_day !== undefined) quota?.setCeiling("seven_day", body.ceiling_seven_day);
     if (body.run_parallel !== undefined) settings.set("run.parallel", body.run_parallel === 1 ? null : String(body.run_parallel));
     if (body.wake_on_comment !== undefined) settings.set("wake.on_comment", body.wake_on_comment ? null : "off");
     if (body.auto_stash !== undefined) settings.setAutoStash(body.auto_stash);
@@ -541,6 +549,37 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
         )
         .all(),
     };
+  });
+
+  /**
+   * M33: how much of the owner's Claude plan the system uses. The windows come from the runtime's own reports (as fresh
+   * as the last agent run, `updated_at`), with the ceiling above which no new work starts; then each agent and goal
+   * this month, with its budget.
+   */
+  app.get("/usage/claude", async () => {
+    const week = db.prepare("SELECT agent, COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens FROM llm_calls WHERE created_at >= datetime('now', '-7 days') GROUP BY agent").all() as { agent: string; tokens: number }[];
+    const waiting = db.prepare("SELECT pause_reason AS reason, COUNT(*) AS n FROM tasks WHERE pause_reason IN ('quota','ceiling','budget') AND deleted_at IS NULL AND status IN ('received','planning','in_progress') GROUP BY pause_reason").all() as { reason: string; n: number }[];
+    return {
+      windows: quota?.snapshot() ?? null,
+      over_ceiling: quota?.overCeiling() ?? null,
+      week_by_agent: Object.fromEntries(week.map((w) => [w.agent, w.tokens])),
+      budgets: budgets?.lines() ?? [],
+      waiting: Object.fromEntries(waiting.map((w) => [w.reason, w.n])),
+    };
+  });
+  const budgetBody = z.object({ scope: z.enum(["agent", "goal"]), key: z.string().min(1).max(40), tokens: z.number().int().min(1000).max(1_000_000_000).nullable() });
+  app.put("/budgets", async (req, reply) => {
+    if (!budgets) return notImplemented(reply, "M33");
+    const b = budgetBody.parse(req.body);
+    if (b.scope === "agent") {
+      if (!(AGENT_ROLES as readonly string[]).includes(b.key)) return reply.code(400).send({ error: "invalid_agent" });
+      budgets.set({ kind: "agent", role: b.key as AgentRole }, b.tokens);
+    } else {
+      const id = Number(b.key);
+      if (!Number.isInteger(id) || !db.prepare("SELECT 1 FROM goals WHERE id = ?").get(id)) return reply.code(400).send({ error: "invalid_goal" });
+      budgets.set({ kind: "goal", id }, b.tokens);
+    }
+    return budgets.lines();
   });
 
   const chatBody = z.object({
