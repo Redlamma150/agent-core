@@ -40,8 +40,8 @@ describe("QuotaService", () => {
     const { quota } = quotaSetup();
     expect(quota.record(REAL_EVENT)).toBeNull(); // allowed: nothing is blocked
     const snap = quota.snapshot(at(1792180800));
-    expect(snap.five_hour).toEqual({ percent: 76, resets_at: "2026-10-16T21:20:00.000Z" });
-    expect(snap.seven_day).toEqual({ percent: 43, resets_at: "2026-10-22T02:00:00.000Z" });
+    expect(snap.five_hour).toMatchObject({ percent: 76, resets_at: "2026-10-16T21:20:00.000Z", ceiling: 70 });
+    expect(snap.seven_day).toMatchObject({ percent: 43, resets_at: "2026-10-22T02:00:00.000Z", ceiling: 85 });
     expect(snap.blocked_until).toBeNull();
     expect(quota.nextReset(at(1792180800))).toEqual(at(1792185600));
   });
@@ -152,6 +152,9 @@ describe("pipeline under a quota refusal", () => {
     const settings = new SettingsService(db);
     const quota = new QuotaService(db, settings);
     quota.setAutoResume(autoResume);
+    // The refusal leaves the 5 hour window at 100% until its reset, which real time never reaches in these tests. The
+    // owner's ceiling (M33) is not what they are about, so it is off here.
+    quota.setCeiling("five_hour", 100);
     const tasks = new TaskService(db);
     const approvals = new ApprovalService(db, tasks, { reminderMinutes: 10, reminderCount: 2 });
     const state = { refuse: true, calls: 0 };

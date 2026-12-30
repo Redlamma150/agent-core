@@ -11,7 +11,8 @@ import type { Approval, ApprovalService } from "./approvals.js";
 import type { BudgetService } from "./budget.js";
 import { MergeError, SecretFileError, type FileChange, type GitService } from "./git.js";
 import type { GoalService } from "./goals.js";
-import { RESUME_MARGIN_MS, type QuotaService } from "./quota.js";
+import { RESUME_MARGIN_MS, type CeilingHit, type QuotaService } from "./quota.js";
+import type { MonthlyBudgets } from "./budgets.js";
 import type { ScreenshotService } from "./screenshots.js";
 import type { SettingsService } from "./settings.js";
 import type { TeamService } from "./team.js";
@@ -59,20 +60,21 @@ export class Pipeline implements TaskDriver {
   private active = new Map<number, AbortController>();
   /** Tasks queued but not started yet, so a second start (double tap) cannot run the same task twice. */
   private waiting = new Set<number>();
-  private pending: { taskId: number; notes?: string }[] = [];
+  private pending: { taskId: number; notes?: string; force?: boolean }[] = [];
   /** Running tasks and their project. */
   private running = new Map<number, number>();
   private idlers: (() => void)[] = [];
 
   constructor(
-    private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; team?: TeamService; goals?: GoalService; comments?: CommentService; quota?: QuotaService; timeoutMs?: number },
+    private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; team?: TeamService; goals?: GoalService; comments?: CommentService; quota?: QuotaService; budgets?: MonthlyBudgets; timeoutMs?: number },
     private log: (line: string) => void = console.log,
   ) {}
 
-  start(taskId: number, notes?: string): void {
+  /** `force`: the owner asked for this run (continue), so the ceiling on the Claude plan does not hold it back. */
+  start(taskId: number, notes?: string, opts: { force?: boolean } = {}): void {
     if (this.waiting.has(taskId)) return;
     this.waiting.add(taskId);
-    this.pending.push({ taskId, notes });
+    this.pending.push({ taskId, notes, force: opts.force });
     this.pump();
   }
 
@@ -91,7 +93,7 @@ export class Pipeline implements TaskDriver {
       const [next] = this.pending.splice(i, 1);
       this.waiting.delete(next!.taskId);
       this.running.set(next!.taskId, this.projectOf(next!.taskId));
-      void this.run(next!.taskId, next!.notes).finally(() => {
+      void this.run(next!.taskId, next!.notes, next!.force).finally(() => {
         this.running.delete(next!.taskId);
         this.pump();
         if (this.running.size === 0 && this.pending.length === 0) for (const done of this.idlers.splice(0)) done();
@@ -107,10 +109,14 @@ export class Pipeline implements TaskDriver {
     }
   }
 
-  private async run(taskId: number, notes?: string): Promise<void> {
+  private async run(taskId: number, notes?: string, force = false): Promise<void> {
     // The subscription refused work a moment ago: do not spend calls on it, wait with the others.
     const until = this.d.quota?.blockedUntil();
-    if (until && ["received", "planning", "in_progress"].includes(this.d.tasks.get(taskId).status)) return void this.pauseForQuota(taskId, until);
+    const working = ["received", "planning", "in_progress"].includes(this.d.tasks.get(taskId).status);
+    if (until && working) return void this.pauseForQuota(taskId, until);
+    // The ceiling keeps room in the owner's Claude plan for their own Claude Code work: no new work above it.
+    const hit = working && !force ? this.d.quota?.overCeiling() : null;
+    if (hit) return void this.pauseForCeiling(taskId, hit);
     const abort = new AbortController();
     this.active.set(taskId, abort);
     let timer: NodeJS.Timeout | undefined;
@@ -196,7 +202,7 @@ export class Pipeline implements TaskDriver {
     if (cleanNote) tasks.note(taskId, "owner_note", cleanNote);
     const hasPlan = this.savedPlan(taskId) !== null;
     const resumed = tasks.transition(taskId, hasPlan ? "in_progress" : "planning", cleanNote ? "continued by owner with a note" : "continued by owner");
-    this.start(taskId, cleanNote);
+    this.start(taskId, cleanNote, { force: true });
     return resumed;
   }
 
@@ -316,7 +322,7 @@ export class Pipeline implements TaskDriver {
       maxTurns: 20,
       signal,
     });
-    if (out.kind === "paused") this.pauseForQuota(task.id, out.until);
+    if (out.kind === "paused") this.pauseFor(task.id, out);
     if (out.kind !== "completed") return null;
     this.d.db
       .prepare("INSERT INTO steps (task_id, agent, status, summary, handoff) VALUES (?, 'planner', 'done', ?, ?)")
@@ -369,7 +375,7 @@ export class Pipeline implements TaskDriver {
       maxTurns: 40,
       signal,
     });
-    if (out.kind === "paused") this.pauseForQuota(task.id, out.until);
+    if (out.kind === "paused") this.pauseFor(task.id, out);
     if (out.kind !== "completed") return;
 
     try {
@@ -451,7 +457,7 @@ export class Pipeline implements TaskDriver {
       maxTurns: 25,
       signal,
     });
-    if (out.kind === "paused") this.pauseForQuota(task.id, out.until);
+    if (out.kind === "paused") this.pauseFor(task.id, out);
     if (out.kind !== "completed") return null;
     this.d.db.prepare("INSERT INTO steps (task_id, agent, status, summary, handoff) VALUES (?, ?, 'done', ?, ?)").run(task.id, role, out.handoff.summary, JSON.stringify(out.handoff));
     const items = out.handoff.open_items.length > 0 ? `\n\n${out.handoff.open_items.map((s) => `- ${s}`).join("\n")}` : "";
@@ -491,6 +497,21 @@ export class Pipeline implements TaskDriver {
    * The subscription quota is used up. By default the task waits where it is and the scheduler starts it again when the
    * quota is back; with auto resume off it is blocked instead, and the owner continues it.
    */
+  private pauseFor(taskId: number, out: { until: Date; reason?: "quota" | "budget"; detail?: string }): void {
+    if (out.reason !== "budget") return this.pauseForQuota(taskId, out.until);
+    this.log(`task ${taskId}: monthly budget used up (${out.detail ?? "?"}), waiting until ${out.until.toISOString()}`);
+    this.d.tasks.pauseUntil(taskId, out.until, `${out.detail ?? "הסוכן"} הגיע לתקציב החודשי. המשימה מחכה לחודש הבא, או שתגדיל את התקציב במסך הצריכה`, "budget");
+  }
+
+  /** The plan's window is over the owner's ceiling: wait for it to reset, then continue on our own. */
+  private pauseForCeiling(taskId: number, hit: CeilingHit): void {
+    const at = new Date(hit.resets_at.getTime() + RESUME_MARGIN_MS);
+    const time = hit.resets_at.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit", hour12: false });
+    const window = hit.kind === "five_hour" ? "חלון 5 השעות" : "החלון השבועי";
+    this.log(`task ${taskId}: ${hit.kind} at ${hit.percent}% (ceiling ${hit.ceiling}%), waiting until ${hit.resets_at.toISOString()}`);
+    this.d.tasks.pauseUntil(taskId, at, `${window} של המנוי ב־${Math.round(hit.percent)}%, מעל התקרה של ${hit.ceiling}%. המשימה ממשיכה לבד אחרי ${time}`, "ceiling");
+  }
+
   private pauseForQuota(taskId: number, until: Date): void {
     const at = new Date(until.getTime() + RESUME_MARGIN_MS);
     const time = until.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit", hour12: false });

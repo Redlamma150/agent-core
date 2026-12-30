@@ -67,7 +67,7 @@ export class PushService {
  * Hebrew reason a task got stuck, which the core wrote or the agent summarised in one sentence.
  */
 export function notificationFor(event: CoreEvent): PushPayload | null {
-  const d = event.data as { task_id?: number; status?: string; number?: number; percent?: number; reason?: string };
+  const d = event.data as { task_id?: number; status?: string; number?: number; percent?: number; reason?: string; scope?: string; name?: string };
   if (event.type === "approval" && d.status === "pending") {
     return { title: "בקשת אישור חדשה", body: `משימה #${d.task_id} ממתינה לאישור שלך`, url: "/#/approvals" };
   }
@@ -83,6 +83,10 @@ export function notificationFor(event: CoreEvent): PushPayload | null {
   }
   if (event.type === "merged") {
     return { title: "המשימה מוזגה", body: `משימה #${d.task_id} אושרה ומוזגה לפרויקט`, url: `/#/tasks/${d.task_id}` };
+  }
+  if (event.type === "budget_warning") {
+    const who = d.scope === "agent" ? (d.name ?? "סוכן") : "אחד היעדים";
+    return { title: "תקציב חודשי", body: `${who} הגיע ל-${d.percent}% מהתקציב החודשי`, url: "/#/usage" };
   }
   if (event.type === "budget" && d.percent === 100) {
     return { title: "המשימה נעצרה בתקרה", body: `משימה #${d.task_id} הגיעה לתקרת הטוקנים ונעצרה`, url: `/#/tasks/${d.task_id}` };

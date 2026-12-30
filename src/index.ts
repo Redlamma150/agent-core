@@ -12,6 +12,7 @@ import { PreviewService } from "./core/preview.js";
 import { QuotaService } from "./core/quota.js";
 import { Scheduler } from "./core/scheduler.js";
 import { RoutineService } from "./core/routines.js";
+import { MonthlyBudgets } from "./core/budgets.js";
 import { TranscribeService } from "./core/transcribe.js";
 import { SettingsService } from "./core/settings.js";
 import { TeamService } from "./core/team.js";
@@ -53,8 +54,9 @@ const quota = new QuotaService(db, settings);
 const media = new MediaService(db, join(dirname(config.DB_PATH), "uploads"));
 const chatMedia = new ChatMediaService(db, join(dirname(config.DB_PATH), "uploads"));
 const budget = new BudgetService(tasks, config.TASK_TOKEN_CAP, bus);
+const budgets = new MonthlyBudgets(db, settings, tasks, bus);
 const runner = new AgentRunner(db, tasks, undefined, activity, protectedPathsFor(config.DB_PATH), quota);
-const pipeline = new Pipeline({ db, tasks, approvals, runner, budget, git: new GitService(join(dirname(config.DB_PATH), "worktrees")), activity, media, settings, team, goals, comments, quota, screenshots: config.SCREENSHOTS === "true" ? new ScreenshotService(media, playwrightLauncher(config.BROWSER_PATH)) : undefined, timeoutMs: config.TASK_TIMEOUT_MINUTES * 60_000 });
+const pipeline = new Pipeline({ db, tasks, approvals, runner, budget, git: new GitService(join(dirname(config.DB_PATH), "worktrees")), activity, media, settings, team, goals, comments, quota, budgets, screenshots: config.SCREENSHOTS === "true" ? new ScreenshotService(media, playwrightLauncher(config.BROWSER_PATH)) : undefined, timeoutMs: config.TASK_TIMEOUT_MINUTES * 60_000 });
 const routines = new RoutineService(db, tasks, pipeline, bus);
 const operator = new OperatorService({ db, tasks, driver: pipeline, runner, media, chatMedia, goals, comments, routines }, join(dirname(config.DB_PATH), "operator"));
 const transcribe = config.TRANSCRIBE === "true" ? new TranscribeService({ command: config.WHISPER_COMMAND, model: config.WHISPER_MODEL, language: config.WHISPER_LANGUAGE }) : undefined;
@@ -64,7 +66,7 @@ const scheduler = new Scheduler(db, tasks, pipeline, routines);
 const resumed = pipeline.resume();
 if (resumed > 0) console.log(`resuming ${resumed} unfinished task(s)`);
 
-const servers = await startServers({ db, accessToken: config.APP_ACCESS_TOKEN, tasks, approvals, driver: pipeline, activity, media, insights, settings, team, goals, comments, routines, nightHour: config.NIGHT_HOUR, transcribe, quota, preview, chatMedia, local: systemLocalActions, operator, push, vapidPublicKey: config.VAPID_PUBLIC_KEY, staticDir: config.STATIC_DIR, bus, logger: true }, config.API_BIND_HOSTS, config.API_PORT);
+const servers = await startServers({ db, accessToken: config.APP_ACCESS_TOKEN, tasks, approvals, driver: pipeline, activity, media, insights, settings, team, goals, comments, routines, budgets, nightHour: config.NIGHT_HOUR, transcribe, quota, preview, chatMedia, local: systemLocalActions, operator, push, vapidPublicKey: config.VAPID_PUBLIC_KEY, staticDir: config.STATIC_DIR, bus, logger: true }, config.API_BIND_HOSTS, config.API_PORT);
 
 // Reminders are published on the bus: SSE clients see them live and attachPush forwards them as Web Push.
 const reminderTimer = setInterval(() => {

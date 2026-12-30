@@ -186,9 +186,9 @@ export class TaskService {
   }
 
   /** The subscription ran out: the task stays in its stage and is started again by the scheduler at `until`. */
-  pauseUntil(id: number, until: Date, summary: string): void {
-    this.db.prepare("UPDATE tasks SET scheduled_for = ?, pause_reason = 'quota' WHERE id = ?").run(sqliteTime(until), id);
-    this.note(id, "quota_paused", summary);
+  pauseUntil(id: number, until: Date, summary: string, reason: "quota" | "ceiling" | "budget" = "quota"): void {
+    this.db.prepare("UPDATE tasks SET scheduled_for = ?, pause_reason = ? WHERE id = ?").run(sqliteTime(until), reason, id);
+    this.note(id, reason === "quota" ? "quota_paused" : `${reason}_paused`, summary);
     this.changed(id);
   }
 
