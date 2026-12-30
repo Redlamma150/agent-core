@@ -6,6 +6,7 @@ import type { Db } from "../db/index.js";
 import { registerAuth } from "./auth.js";
 import { EventBus, registerEvents } from "./events.js";
 import { registerPush, type PushService } from "./push.js";
+import { NativePushService, Pairing, registerCors, registerMobile, registerPairClaim } from "./mobile.js";
 import { registerRoutes, type Services } from "./routes.js";
 
 export interface ApiDeps extends Services {
@@ -13,6 +14,10 @@ export interface ApiDeps extends Services {
   accessToken: string;
   push: PushService;
   vapidPublicKey: string;
+  /** M35: phone pairing codes, shared by every bind address. */
+  pairing?: Pairing;
+  /** M35: push to the store app. */
+  nativePush?: NativePushService;
   /** Directory with the built PWA. Served without auth: it contains no secrets, the token is typed into the app. */
   staticDir?: string;
   bus?: EventBus;
@@ -21,7 +26,7 @@ export interface ApiDeps extends Services {
   logStream?: NodeJS.WritableStream;
 }
 
-export function buildApp({ db, accessToken, tasks, approvals, driver, activity, media, local, operator, insights, settings, nightHour, transcribe, quota, preview, chatMedia, team, goals, comments, routines, budgets, push, vapidPublicKey, staticDir, bus = new EventBus(), logger = false, logStream }: ApiDeps): FastifyInstance {
+export function buildApp({ db, accessToken, tasks, approvals, driver, activity, media, local, operator, insights, settings, nightHour, transcribe, quota, preview, chatMedia, team, goals, comments, routines, budgets, push, vapidPublicKey, pairing, nativePush, staticDir, bus = new EventBus(), logger = false, logStream }: ApiDeps): FastifyInstance {
   const app = Fastify({
     logger: logger || logStream
       ? {
@@ -33,12 +38,18 @@ export function buildApp({ db, accessToken, tasks, approvals, driver, activity, 
       : false,
   });
 
+  // The store app (M35) runs on capacitor://localhost or https://localhost: CORS for those origins only, before auth.
+  registerCors(app);
+  const pair = pairing ?? new Pairing(accessToken);
+  registerPairClaim(app, pair);
+
   // Everything that returns data lives in this scope, behind the bearer-token hook.
   app.register(async (api) => {
     registerAuth(api, accessToken);
     registerEvents(api, bus);
     registerRoutes(api, db, { tasks, approvals, driver, activity, media, local, operator, insights, settings, nightHour, transcribe, quota, preview, chatMedia, team, goals, comments, routines, budgets });
     registerPush(api, push, vapidPublicKey);
+    registerMobile(api, pair, nativePush ?? new NativePushService(db, null));
   });
 
   if (staticDir && existsSync(resolve(staticDir, "index.html"))) {

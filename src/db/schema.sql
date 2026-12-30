@@ -172,3 +172,10 @@ CREATE TABLE IF NOT EXISTS routines (
   created_at   TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- M35: push tokens of the store app (iPhone and Android), sent through Firebase Cloud Messaging.
+CREATE TABLE IF NOT EXISTS native_push_tokens (
+  token      TEXT PRIMARY KEY,
+  platform   TEXT NOT NULL CHECK (platform IN ('ios','android')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

@@ -51,6 +51,8 @@ const schema = z.object({
   BROWSER_PATH: z.string().optional(),
   /** Keep the Mac from going to sleep while the core runs (macOS only), so the phone can always reach it. */
   KEEP_AWAKE: z.enum(["true", "false"], { error: "Env var KEEP_AWAKE must be true or false" }).default("true"),
+  /** M35: Firebase service account JSON for notifications to the store app. Empty: the store app gets no push. */
+  FCM_SERVICE_ACCOUNT_FILE: z.string().optional(),
 });
 
 export type Config = z.infer<typeof schema>;

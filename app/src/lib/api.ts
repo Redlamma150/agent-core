@@ -1,4 +1,6 @@
 import { parseSse, type SseEvent } from "./sse";
+import { demoAnswer } from "./demo";
+import { demoStore, url } from "./server";
 
 const TOKEN_KEY = "agent-core-token";
 
@@ -39,9 +41,10 @@ function headers(token: string, extra?: HeadersInit): Headers {
 }
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
+  if (demoStore.on() && !init.token) return demoAnswer(path, init.method) as T;
   const token = init.token ?? tokenStore.get();
   if (!token) throw new ApiError(401, null);
-  const res = await fetch(path, {
+  const res = await fetch(url(path), {
     method: init.method ?? "GET",
     headers: headers(token, init.body === undefined ? undefined : { "content-type": "application/json" }),
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -62,11 +65,12 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
  */
 export async function streamEvents(onEvent: (e: SseEvent) => void, signal: AbortSignal, onState?: (connected: boolean) => void): Promise<void> {
   let backoff = 1000;
+  if (demoStore.on()) return void onState?.(true); // sample data does not change
   while (!signal.aborted) {
     try {
       const token = tokenStore.get();
       if (!token) return;
-      const res = await fetch("/events", { headers: headers(token), signal });
+      const res = await fetch(url("/events"), { headers: headers(token), signal });
       if (res.status === 401) return onUnauthorized();
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       onState?.(true);
@@ -95,7 +99,7 @@ export async function streamEvents(onEvent: (e: SseEvent) => void, signal: Abort
 export async function uploadFile(taskId: number, file: File): Promise<void> {
   const token = tokenStore.get();
   if (!token) throw new ApiError(401, null);
-  const res = await fetch(`/tasks/${taskId}/media?name=${encodeURIComponent(file.name)}`, {
+  const res = await fetch(url(`/tasks/${taskId}/media?name=${encodeURIComponent(file.name)}`), {
     method: "POST",
     headers: headers(token, { "content-type": file.type || "application/octet-stream" }),
     body: file,
@@ -111,7 +115,7 @@ export async function uploadFile(taskId: number, file: File): Promise<void> {
 export async function fetchBlobUrl(path: string): Promise<string> {
   const token = tokenStore.get();
   if (!token) throw new ApiError(401, null);
-  const res = await fetch(path, { headers: headers(token) });
+  const res = await fetch(url(path), { headers: headers(token) });
   if (!res.ok) throw new ApiError(res.status, null);
   return URL.createObjectURL(await res.blob());
 }
@@ -128,7 +132,7 @@ export function consumeTokenFromHash(): void {
   } catch {
     return; // storage unavailable: the login screen asks for the token instead
   }
-  window.history.replaceState(null, "", `${window.location.pathname}#/tasks`);
+  window.history.replaceState(null, "", `${window.location.pathname}#/home`);
 }
 
 /** Sends a recording to the core, which turns it into text on the computer. The audio is not kept. */
@@ -136,7 +140,7 @@ export async function transcribeAudio(blob: Blob): Promise<string> {
   const token = tokenStore.get();
   if (!token) throw new ApiError(401, null);
   const type = (blob.type.split(";")[0] || "audio/webm").toLowerCase();
-  const res = await fetch("/transcribe", { method: "POST", headers: headers(token, { "content-type": type }), body: blob });
+  const res = await fetch(url("/transcribe"), { method: "POST", headers: headers(token, { "content-type": type }), body: blob });
   if (res.status === 401) {
     onUnauthorized();
     throw new ApiError(401, null);
@@ -150,7 +154,7 @@ export async function transcribeAudio(blob: Blob): Promise<string> {
 export async function uploadChatFile(file: File): Promise<number> {
   const token = tokenStore.get();
   if (!token) throw new ApiError(401, null);
-  const res = await fetch(`/chat/media?name=${encodeURIComponent(file.name)}`, {
+  const res = await fetch(url(`/chat/media?name=${encodeURIComponent(file.name)}`), {
     method: "POST",
     headers: headers(token, { "content-type": file.type || "application/octet-stream" }),
     body: file,
@@ -162,4 +166,12 @@ export async function uploadChatFile(file: File): Promise<number> {
   const body = (await res.json().catch(() => null)) as { id?: number } | null;
   if (!res.ok || typeof body?.id !== "number") throw new ApiError(res.status, body);
   return body.id;
+}
+
+/** M35: the phone sends the 6-digit code the computer shows and gets the access token. No token needed for this one. */
+export async function claimPairing(server: string, code: string): Promise<string> {
+  const res = await fetch(`${server}/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) });
+  const body = (await res.json().catch(() => null)) as { token?: string; message?: string } | null;
+  if (!res.ok || !body?.token) throw new ApiError(res.status, body);
+  return body.token;
 }
