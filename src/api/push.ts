@@ -97,11 +97,12 @@ export function notificationFor(event: CoreEvent): PushPayload | null {
   return null;
 }
 
-/** Forwards approval requests and reminders from the event bus to Web Push. */
-export function attachPush(bus: EventBus, push: PushService): () => void {
+/** Forwards approval requests and reminders from the event bus to Web Push, and to the store app when it is set up (M35). */
+export function attachPush(bus: EventBus, push: PushService, native?: { notifyAll(p: PushPayload): Promise<void> }): () => void {
   return bus.subscribe((e) => {
     const payload = notificationFor(e);
     if (payload) void push.notifyAll(payload);
+    if (payload && native) void native.notifyAll(payload);
   });
 }
 

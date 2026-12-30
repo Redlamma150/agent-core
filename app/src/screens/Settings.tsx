@@ -3,6 +3,10 @@ import { disablePush, enablePush, pushEnabled, pushSupported } from "../lib/push
 import { useApi } from "../hooks";
 import { api } from "../lib/api";
 import { themeStore } from "../lib/theme";
+import { registerNativePush } from "../lib/native";
+import { demoStore, isNative } from "../lib/server";
+import { clockTime } from "../lib/format";
+import { errorText } from "./common";
 import { InnerBar, Segmented, Toggle } from "../ui";
 
 interface CoreSettings {
@@ -54,7 +58,9 @@ export function SettingsScreen({ onLogout }: { onLogout: () => void }) {
 
         <h2 className="h2">התראות ואוטומציה</h2>
         <div className="card" style={{ gap: 14 }}>
-          {pushSupported()
+          {isNative()
+            ? <div className="row between"><div className="toggle-text"><b>התראות בטלפון</b><span className="muted">בקשת אישור חדשה, משימה שנתקעה, נעצרה או מוזגה</span></div><button type="button" className="btn sm" onClick={() => void registerNativePush().then((r) => notify(r === "granted" ? "ההתראות פעילות" : "ההרשאה להתראות נדחתה. אפשר לשנות אותה בהגדרות הטלפון."), () => notify("לא הצלחתי להפעיל התראות."))}>להפעיל</button></div>
+            : pushSupported()
             ? <Toggle label="התראות במכשיר הזה" sub="בקשת אישור חדשה, משימה שנתקעה, נעצרה או מוזגה" checked={enabled === true} onChange={enabled === null ? undefined : toggle} />
             : <div className="muted">המכשיר לא תומך בהתראות. באייפון צריך קודם להוסיף את האפליקציה למסך הבית.</div>}
           <Toggle label="סיכום יומי" sub="הודעה אחת בסוף היום" checked={false} soon />
@@ -104,7 +110,41 @@ export function SettingsScreen({ onLogout }: { onLogout: () => void }) {
           <a className="btn" href="#/usage">לראות צריכה ותקציבים</a>
         </div>
 
-        <button type="button" className="btn dan" onClick={onLogout}>התנתק ומחק טוקן מהמכשיר</button>
+        {!isNative() && <PairPhone />}
+
+        <button type="button" className="btn dan" onClick={onLogout}>{demoStore.on() ? "לצאת ממצב הדגמה" : "התנתק ומחק טוקן מהמכשיר"}</button>
+      </div>
+    </>
+  );
+}
+
+/** M35: from the computer, a 6-digit code (10 minutes) and the address for the store app on the phone. */
+function PairPhone() {
+  const [pair, setPair] = useState<{ code: string; expires_at: string; addresses: string[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  async function start() {
+    setError(null);
+    try {
+      setPair(await api("/pair/start", { method: "POST" }));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+  return (
+    <>
+      <h2 className="h2">לחבר טלפון</h2>
+      <div className="card" style={{ gap: 12 }}>
+        <span className="muted">לאפליקציה מהחנות. עובד רק מהמחשב עצמו. בטלפון צריך את Tailscale פתוח.</span>
+        {pair ? (
+          <>
+            <div className="label">כתובת השרת</div>
+            {pair.addresses.length > 0 ? pair.addresses.map((a) => <div key={a} className="mono" style={{ fontSize: 18 }}>{a}</div>) : <div className="muted">הליבה לא מאזינה לכתובת Tailscale. הוסף אותה ל־API_BIND_HOSTS.</div>}
+            <div className="label">קוד חיבור</div>
+            <div className="big-num ltr" style={{ letterSpacing: ".25em" }}>{pair.code}</div>
+            <span className="muted">בתוקף עד {clockTime(pair.expires_at)}, לשימוש אחד.</span>
+          </>
+        ) : <button type="button" className="btn pri" onClick={start}>ליצור קוד חיבור</button>}
+        {error && <div className="err">{error}</div>}
       </div>
     </>
   );

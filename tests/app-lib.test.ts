@@ -88,3 +88,19 @@ describe("M34 words and waiting", () => {
     expect(waitsForQuota({ ...base, pause_reason: "split" })).toBe(false);
   });
 });
+
+describe("store app helpers (M35)", () => {
+  it("turns what the owner types into the core's address", async () => {
+    const { normaliseServer } = await import("../app/src/lib/server.js");
+    expect(normaliseServer(" 100.84.12.7:8787/ ")).toBe("http://100.84.12.7:8787");
+    expect(normaliseServer("https://mac.tail1234.ts.net")).toBe("https://mac.tail1234.ts.net");
+  });
+  it("demo mode answers every screen with sample data and changes nothing", async () => {
+    const { demoAnswer } = await import("../app/src/lib/demo.js");
+    expect((demoAnswer("/tasks?view=active") as unknown[]).length).toBeGreaterThan(3);
+    expect(demoAnswer("/usage/claude")).toMatchObject({ windows: { five_hour: { ceiling: 70 } } });
+    expect(demoAnswer("/tasks/41/comments")).toHaveLength(3);
+    expect(demoAnswer("/tasks/41", "POST")).toEqual({});
+    expect(demoAnswer("/nothing-here")).toEqual([]);
+  });
+});

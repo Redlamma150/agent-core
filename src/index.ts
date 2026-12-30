@@ -2,6 +2,7 @@ import "dotenv/config";
 import { startServers } from "./api/server.js";
 import { EventBus } from "./api/events.js";
 import { attachPush, createWebPushSender, PushService } from "./api/push.js";
+import { NativePushService, Pairing } from "./api/mobile.js";
 import { loadConfig } from "./config.js";
 import { AgentRunner, protectedPathsFor } from "./agents/runner.js";
 import { ActivityService } from "./core/activity.js";
@@ -43,7 +44,9 @@ const push = new PushService(
   db,
   createWebPushSender({ subject: config.VAPID_SUBJECT, publicKey: config.VAPID_PUBLIC_KEY, privateKey: config.VAPID_PRIVATE_KEY }),
 );
-attachPush(bus, push);
+const nativePush = NativePushService.fromFile(db, config.FCM_SERVICE_ACCOUNT_FILE);
+const pairing = new Pairing(config.APP_ACCESS_TOKEN, Date.now, config.API_BIND_HOSTS.filter((h) => h !== "127.0.0.1" && h !== "::1").map((h) => (h.includes(":") ? `[${h}]:${config.API_PORT}` : `${h}:${config.API_PORT}`)));
+attachPush(bus, push, nativePush);
 
 const settings = new SettingsService(db);
 const insights = new InsightService(db, settings);
@@ -66,7 +69,7 @@ const scheduler = new Scheduler(db, tasks, pipeline, routines);
 const resumed = pipeline.resume();
 if (resumed > 0) console.log(`resuming ${resumed} unfinished task(s)`);
 
-const servers = await startServers({ db, accessToken: config.APP_ACCESS_TOKEN, tasks, approvals, driver: pipeline, activity, media, insights, settings, team, goals, comments, routines, budgets, nightHour: config.NIGHT_HOUR, transcribe, quota, preview, chatMedia, local: systemLocalActions, operator, push, vapidPublicKey: config.VAPID_PUBLIC_KEY, staticDir: config.STATIC_DIR, bus, logger: true }, config.API_BIND_HOSTS, config.API_PORT);
+const servers = await startServers({ db, accessToken: config.APP_ACCESS_TOKEN, tasks, approvals, driver: pipeline, activity, media, insights, settings, team, goals, comments, routines, budgets, nightHour: config.NIGHT_HOUR, transcribe, quota, preview, chatMedia, local: systemLocalActions, operator, push, pairing, nativePush, vapidPublicKey: config.VAPID_PUBLIC_KEY, staticDir: config.STATIC_DIR, bus, logger: true }, config.API_BIND_HOSTS, config.API_PORT);
 
 // Reminders are published on the bus: SSE clients see them live and attachPush forwards them as Web Push.
 const reminderTimer = setInterval(() => {

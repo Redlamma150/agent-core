@@ -18,6 +18,8 @@ import { TeamScreen } from "./screens/Team";
 import { ListScreen, TasksScreen } from "./screens/Tasks";
 import { Icon, type IconName } from "./ui";
 import { applyTheme } from "./lib/theme";
+import { demoStore, isNative } from "./lib/server";
+import { registerNativePush } from "./lib/native";
 import { UndoProvider, useUndo } from "./undo";
 
 /** M34: four tabs and "עוד", Paperclip-style. Approvals live on the home screen and in "עוד". */
@@ -40,15 +42,19 @@ export function App() {
   useEffect(applyTheme, []);
   const [authed, setAuthed] = useState(() => {
     consumeTokenFromHash();
-    return tokenStore.get() !== null;
+    return tokenStore.get() !== null || demoStore.on();
   });
+  // The store app asks the phone for notifications again on each start, so a new token reaches the core.
+  useEffect(() => {
+    if (isNative() && tokenStore.get() && !demoStore.on()) void registerNativePush().catch(() => undefined);
+  }, []);
   useEffect(() => setUnauthorizedHandler(() => {
     tokenStore.clear();
     setAuthed(false);
   }), []);
 
   if (!authed) return <LoginScreen onDone={() => setAuthed(true)} />;
-  return <Shell onLogout={() => { tokenStore.clear(); setAuthed(false); }} />;
+  return <Shell onLogout={() => { tokenStore.clear(); demoStore.set(false); setAuthed(false); }} />;
 }
 
 function Shell({ onLogout }: { onLogout: () => void }) {
@@ -67,6 +73,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     <LiveContext.Provider value={live}>
       <ConnectedContext.Provider value={connected}>
       <UndoProvider low={!main} onSettled={() => setLive((n) => n + 1)}>
+        {demoStore.on() && <div className="banner" role="status">מצב הדגמה: נתונים לדוגמה, שום דבר לא נשמר. להתחבר באמת: עוד, הגדרות, התנתק.</div>}
         {!connected && <div className="banner" role="status">אין חיבור לליבה. מנסה להתחבר מחדש…</div>}
         <div className="screen">{screen(route, onLogout)}</div>
         {main && <BottomNav route={TAB_OF[pathOf(route)] ?? pathOf(route)} />}
