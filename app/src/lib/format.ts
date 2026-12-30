@@ -195,6 +195,8 @@ const NOTE_LABELS: Record<string, string> = {
   goal_changed: "היעד השתנה",
   subtask: "נוצרה כתת משימה",
   subtask_added: "נוספה תת משימה",
+  review_sent_back: "הבודק החזיר לבונה לתיקון",
+  split_done: "פוצלה לתתי משימות",
   tests_passed: "בדיקות הפרויקט עברו",
   tests_failed: "בדיקות הפרויקט נכשלו",
   screenshots_taken: "צילומי לפני ואחרי מוכנים",

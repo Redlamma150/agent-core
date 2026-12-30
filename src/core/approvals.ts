@@ -9,7 +9,8 @@ export interface Approval {
   task_id: number;
   request_text: string;
   /** "plan": the planner's plan, before anything is built. "work": the finished change, before it is merged. */
-  kind: "plan" | "work";
+  /** "split": the planner proposes splitting the task into subtasks. */
+  kind: "plan" | "work" | "split";
   status: "pending" | "approved" | "rejected";
   reminders_sent: number;
   notes: string | null;
@@ -32,7 +33,7 @@ export class ApprovalService {
   }
 
   /** Asks the owner for approval and parks the task in `awaiting_approval`. */
-  request(taskId: number, requestText: string, now = new Date(), kind: "plan" | "work" = "work"): Approval {
+  request(taskId: number, requestText: string, now = new Date(), kind: Approval["kind"] = "work"): Approval {
     const create = this.db.transaction(() => {
       this.tasks.transition(taskId, "awaiting_approval", requestText);
       const info = this.db.prepare("INSERT INTO approvals (task_id, request_text, created_at, kind) VALUES (?, ?, ?, ?)").run(taskId, requestText, now.toISOString(), kind);
@@ -56,11 +57,16 @@ export class ApprovalService {
         .run(approved ? "approved" : "rejected", notes ?? null, now.toISOString(), id);
       if (res.changes !== 1) throw new Error(`Approval ${id} was resolved concurrently`);
       const plan = a.kind === "plan";
-      this.tasks.transition(
-        a.task_id,
-        approved ? (plan ? "in_progress" : "merged") : plan ? "planning" : "in_progress",
-        approved ? (plan ? "plan approved" : "approved") : `${plan ? "plan " : ""}rejected: ${notes ?? ""}`.trim(),
-      );
+      if (a.kind === "split") {
+        // Approved: the task rests while its subtasks are built. Declined: it is built as one task.
+        this.tasks.transition(a.task_id, approved ? "stopped" : "in_progress", approved ? "split into subtasks" : `split declined: ${notes ?? ""}`.trim());
+      } else {
+        this.tasks.transition(
+          a.task_id,
+          approved ? (plan ? "in_progress" : "merged") : plan ? "planning" : "in_progress",
+          approved ? (plan ? "plan approved" : "approved") : `${plan ? "plan " : ""}rejected: ${notes ?? ""}`.trim(),
+        );
+      }
     });
     run();
     const resolved = this.get(id);

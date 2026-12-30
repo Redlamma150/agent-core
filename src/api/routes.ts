@@ -451,7 +451,8 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
       return insights.list();
     });
   }
-  app.get("/settings", async () => ({ auto_stash: settings?.autoStash() ?? false, auto_resume: quota?.autoResume() ?? true, night_hour: nightHour, transcribe: (await transcribe?.available()) ?? false }));
+  const review = () => ({ review_tester: settings?.testerOn() ?? false, review_red_team: settings?.redTeamMode() ?? "off", review_rounds: settings?.reviewRounds() ?? 0 });
+  app.get("/settings", async () => ({ auto_stash: settings?.autoStash() ?? false, auto_resume: quota?.autoResume() ?? true, night_hour: nightHour, transcribe: (await transcribe?.available()) ?? false, ...review() }));
   // A recording in, its text out. The audio is never stored.
   app.addContentTypeParser([...AUDIO_MIME], { parseAs: "buffer", bodyLimit: MAX_AUDIO_BYTES }, (_req, body, done) => done(null, body));
   app.post("/transcribe", async (req, reply) => {
@@ -463,10 +464,19 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
   });
   app.put("/settings", async (req, reply) => {
     if (!settings) return reply.code(501).send({ error: "not_implemented" });
-    const body = z.object({ auto_stash: z.boolean().optional(), auto_resume: z.boolean().optional() }).parse(req.body);
+    const body = z.object({
+      auto_stash: z.boolean().optional(),
+      auto_resume: z.boolean().optional(),
+      review_tester: z.boolean().optional(),
+      review_red_team: z.enum(["auto", "always", "off"]).optional(),
+      review_rounds: z.number().int().min(0).max(3).optional(),
+    }).parse(req.body);
     if (body.auto_stash !== undefined) settings.setAutoStash(body.auto_stash);
     if (body.auto_resume !== undefined) quota?.setAutoResume(body.auto_resume);
-    return { auto_stash: settings.autoStash(), auto_resume: quota?.autoResume() ?? true };
+    if (body.review_tester !== undefined) settings.set("review.tester", body.review_tester ? null : "off");
+    if (body.review_red_team !== undefined) settings.set("review.red_team", body.review_red_team === "auto" ? null : body.review_red_team);
+    if (body.review_rounds !== undefined) settings.set("review.rounds", String(body.review_rounds));
+    return { auto_stash: settings.autoStash(), auto_resume: quota?.autoResume() ?? true, ...review() };
   });
 
   app.get("/usage", async () => {

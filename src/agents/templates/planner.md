@@ -16,3 +16,4 @@ Return the handoff with:
 - `artifacts`: the files you expect to be changed.
 - `needs_approval`: true if the task is risky (deleting data, touching auth, payments, secrets, infrastructure), otherwise false.
 - `confidence`: 0 to 1, how sure you are that the plan is right. Be honest: below 0.6 means you need a stronger model.
+- `subtasks` (optional): only when the task is clearly too big for one build (several independent parts, many files in different areas), list 2 to 6 smaller tasks, each one a full sentence in Hebrew that can be built and reviewed on its own. The owner decides whether to split. Still fill `open_items` with the plan for the whole task, in case the owner prefers one build. Leave `subtasks` out for ordinary tasks, and always when the prompt says this task is already a subtask.

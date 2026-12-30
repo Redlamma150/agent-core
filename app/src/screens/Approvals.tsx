@@ -14,7 +14,7 @@ export interface ApprovalRow {
   id: number;
   task_id: number;
   /** "plan": the plan before building. "work": the finished change before merging. */
-  kind: "plan" | "work";
+  kind: "plan" | "work" | "split";
   request_text: string;
   reminders_sent: number;
   created_at: string;
@@ -29,9 +29,10 @@ export function useApprove() {
   return (a: Pick<ApprovalRow, "id" | "task_id" | "kind">, opts: { stash?: boolean } = {}) => {
     setMergeError(a.id, null);
     const plan = a.kind === "plan";
+    const split = a.kind === "split";
     schedule({
-      text: plan ? `התוכנית של משימה #${a.task_id} אושרה. הבנייה מתחילה` : `משימה #${a.task_id} אושרה ותמוזג`,
-      task: { id: a.task_id, patch: { status: plan ? "in_progress" : "merged" } },
+      text: split ? `משימה #${a.task_id} מפוצלת לתתי משימות` : plan ? `התוכנית של משימה #${a.task_id} אושרה. הבנייה מתחילה` : `משימה #${a.task_id} אושרה ותמוזג`,
+      task: { id: a.task_id, patch: { status: split ? "stopped" : plan ? "in_progress" : "merged" } },
       approvalId: a.id,
       commit: async () => {
         const res = await api<{ warning?: string }>(`/approvals/${a.id}`, { method: "POST", body: { decision: "approve", stash: opts.stash } });
@@ -71,11 +72,11 @@ export function ApprovalsScreen() {
               const task = tasks.data?.find((t) => t.id === a.task_id);
               return (
                 <div key={a.id} className="card">
-                  <div className="row between"><StatusPill status="awaiting_approval" label={a.kind === "plan" ? "תוכנית ממתינה לאישור" : undefined} /><span className="muted">{relativeTime(a.created_at, now)}</span></div>
+                  <div className="row between"><StatusPill status="awaiting_approval" label={a.kind === "plan" ? "תוכנית ממתינה לאישור" : a.kind === "split" ? "הצעה לפצל" : undefined} /><span className="muted">{relativeTime(a.created_at, now)}</span></div>
                   <div className="ttl clamp2">{task ? taskTitle(task) : `משימה #${a.task_id}`}</div>
                   <div className="txt clamp2 pre">{a.request_text}</div>
                   <div className="row">
-                    <button type="button" className="btn pri grow" disabled={!connected} onClick={() => approve(a)}>{a.kind === "plan" ? "אשר והתחל" : "אשר ומזג"}</button>
+                    <button type="button" className="btn pri grow" disabled={!connected} onClick={() => approve(a)}>{a.kind === "split" ? "לפצל" : a.kind === "plan" ? "אשר והתחל" : "אשר ומזג"}</button>
                     <a className="btn grow" href={`#/approvals/${a.id}`}>פתח</a>
                   </div>
                 </div>
@@ -129,7 +130,7 @@ function Detail({ a, failure }: { a: ApprovalRow; failure: MergeFailure | undefi
     <>
       <div className="body has-bar">
         <div className="group">
-          <StatusPill status="awaiting_approval" label={a.kind === "plan" ? "תוכנית ממתינה לאישור" : undefined} />
+          <StatusPill status="awaiting_approval" label={a.kind === "plan" ? "תוכנית ממתינה לאישור" : a.kind === "split" ? "הצעה לפצל" : undefined} />
           <h1 className="h1s">{task.data ? taskTitle(task.data) : `משימה #${a.task_id}`}</h1>
           {task.data && <div className="row wrap"><AiBadge model={task.data.ai} /><span className="muted"><bdi>{task.data.project_name}</bdi></span></div>}
         </div>
@@ -137,7 +138,7 @@ function Detail({ a, failure }: { a: ApprovalRow; failure: MergeFailure | undefi
         {failure && <MergeFailed failure={failure} approval={a} onRetry={() => approveAndLeave()} onStash={() => approveAndLeave(true)} />}
 
         <div className="card">
-          <h2 className="h2">{a.kind === "plan" ? "התוכנית" : "מה נעשה"}</h2>
+          <h2 className="h2">{a.kind === "split" ? "ההצעה של המתכנן" : a.kind === "plan" ? "התוכנית" : "מה נעשה"}</h2>
           <p className="txt pre">{a.request_text}</p>
         </div>
 
@@ -169,8 +170,8 @@ function Detail({ a, failure }: { a: ApprovalRow; failure: MergeFailure | undefi
         </div>
       </div>
       <div className="bar-fixed">
-        <button type="button" className="btn pri big" disabled={!connected} onClick={() => approveAndLeave()}><Icon name="check" color="#fff" width={2.6} />{a.kind === "plan" ? "אשר והתחל לבנות" : "אשר ומזג"}</button>
-        <button type="button" className="btn" disabled={!connected} onClick={() => setRejecting(true)}>{a.kind === "plan" ? "בקש שינוי בתוכנית" : "בקש תיקון (דחה עם הערה)"}</button>
+        <button type="button" className="btn pri big" disabled={!connected} onClick={() => approveAndLeave()}><Icon name="check" color="#fff" width={2.6} />{a.kind === "split" ? "לפצל לתתי משימות" : a.kind === "plan" ? "אשר והתחל לבנות" : "אשר ומזג"}</button>
+        <button type="button" className="btn" disabled={!connected} onClick={() => setRejecting(true)}>{a.kind === "split" ? "לבנות כמשימה אחת" : a.kind === "plan" ? "בקש שינוי בתוכנית" : "בקש תיקון (דחה עם הערה)"}</button>
       </div>
       {rejecting && (
         <RejectSheet

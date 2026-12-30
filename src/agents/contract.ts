@@ -12,6 +12,8 @@ export const handoffSchema = z.object({
   open_items: z.array(z.string()),
   needs_approval: z.boolean(),
   confidence: z.number().min(0).max(1),
+  /** Planner only: when the task is too big for one build, 2 to 6 smaller tasks to propose to the owner instead. */
+  subtasks: z.array(z.string().min(1)).max(6).optional(),
 });
 
 export type Handoff = z.infer<typeof handoffSchema>;

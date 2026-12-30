@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { QueryFn } from "../src/agents/runner.js";
 
-export type Role = "planner" | "builder";
+export type Role = "planner" | "builder" | "tester" | "red_team";
 export interface Call { role: Role; options: Options; prompt: string }
 export interface Reply { handoff?: unknown; tokens?: { in: number; out: number }; throws?: Error }
 export type Behaviour = (call: Call, n: number) => Reply | Promise<Reply>;
@@ -19,9 +19,10 @@ const result = (structured: unknown, t = { in: 100, out: 10 }): SDKMessage =>
 /** Scripted stand-in for the Agent SDK. Default planner returns a plan; default builder writes hello.txt. */
 export function fakeAgents(behaviour: Partial<Record<Role, Behaviour>> = {}) {
   const calls: Call[] = [];
-  const counts: Record<Role, number> = { planner: 0, builder: 0 };
+  const counts: Record<Role, number> = { planner: 0, builder: 0, tester: 0, red_team: 0 };
   const query: QueryFn = async function* ({ prompt, options }) {
-    const role: Role = String(options.systemPrompt).includes("planner agent") ? "planner" : "builder";
+    const sp = String(options.systemPrompt);
+    const role: Role = sp.includes("planner agent") ? "planner" : sp.includes("tester agent") ? "tester" : sp.includes("red team agent") ? "red_team" : "builder";
     const call = { role, options, prompt };
     calls.push(call);
     const taskId = Number(/Task (\d+)/.exec(prompt)?.[1]);
@@ -34,6 +35,8 @@ export function fakeAgents(behaviour: Partial<Record<Role, Behaviour>> = {}) {
     } else if (role === "builder") {
       writeFileSync(join(String(options.cwd), "hello.txt"), "hi\n");
       yield result(handoff(taskId, "builder", { artifacts: ["hello.txt"] }));
+    } else if (role === "tester" || role === "red_team") {
+      yield result(handoff(taskId, role, { open_items: [], summary: "הכול תקין" }));
     } else {
       yield result(handoff(taskId, "planner"));
     }

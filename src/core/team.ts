@@ -11,7 +11,7 @@ export const MEMBER_MODELS = ["haiku", "sonnet", "opus"] as const;
 export type MemberModel = (typeof MEMBER_MODELS)[number];
 
 /** Roles the pipeline runs today, so they can be paused or moved to another model. The rest join in later milestones. */
-export const RUNNING_ROLES: readonly AgentRole[] = ["planner", "builder"];
+export const RUNNING_ROLES: readonly AgentRole[] = ["planner", "builder", "tester", "red_team"];
 
 export interface TeamMember {
   role: AgentRole;
@@ -45,8 +45,8 @@ export const DEFAULT_TEAM: readonly Seed[] = [
   { role: "operator", name: "מתפעל", title: "מנהל הצוות", description: "מקבל ממך הודעות בצ'אט, פותח משימות, עוצר וממשיך אותן.", reports_to: null, status: "active" },
   { role: "planner", name: "מתכנן", title: "ראש פיתוח", description: "קורא את הפרויקט בלי לשנות כלום ומחזיר תוכנית עבודה.", reports_to: "operator", status: "active" },
   { role: "builder", name: "בונה", title: "מפתח", description: "מבצע את התוכנית בענף נפרד ומריץ את הבדיקות של הפרויקט.", reports_to: "planner", status: "active" },
-  { role: "tester", name: "בודק", title: "בקרת איכות", description: "יבדוק את העבודה של הבונה לפני שהיא מגיעה אליך. עוד לא בנוי.", reports_to: "planner", status: "planned" },
-  { role: "red_team", name: "צוות אדום", title: "אבטחה", description: "יחפש בעיות אבטחה בשינויים. עוד לא בנוי.", reports_to: "operator", status: "planned" },
+  { role: "tester", name: "בודק", title: "בקרת איכות", description: "בודק כל עבודה של הבונה לפני שהיא מגיעה אליך, ומחזיר לו בעיות לתיקון.", reports_to: "planner", status: "active" },
+  { role: "red_team", name: "צוות אדום", title: "אבטחה", description: "מחפש בעיות אבטחה בשינויים רגישים לפני שהם מגיעים אליך.", reports_to: "operator", status: "active" },
 ];
 
 export class TeamError extends Error {}
@@ -71,6 +71,9 @@ export class TeamService {
     const insert = this.db.prepare("INSERT OR IGNORE INTO agents (role, name, title, description, reports_to, status) VALUES (?, ?, ?, ?, ?, ?)");
     // Heads first, so reports_to always points at an existing row.
     for (const m of DEFAULT_TEAM) insert.run(m.role, m.name, m.title, m.description, m.reports_to, m.status);
+    // M31: the tester and the red team were placeholders until now; they work from this version on.
+    const wake = this.db.prepare("UPDATE agents SET status = 'active', description = ? WHERE role = ? AND status = 'planned'");
+    for (const m of DEFAULT_TEAM) if (m.role === "tester" || m.role === "red_team") wake.run(m.description, m.role);
   }
 
   list(): TeamMember[] {
@@ -94,7 +97,7 @@ export class TeamService {
     const current = this.get(role);
     const configurable = RUNNING_ROLES.includes(role);
     if ((patch.status !== undefined || patch.model !== undefined) && !configurable) {
-      throw new TeamError("אפשר להשהות או להחליף מודל רק לסוכנים שכבר עובדים: מתכנן ובונה.");
+      throw new TeamError("אפשר להשהות או להחליף מודל רק לסוכנים שעובדים על משימות: מתכנן, בונה, בודק וצוות אדום.");
     }
     if (patch.reports_to !== undefined && patch.reports_to !== null) {
       if (patch.reports_to === role) throw new TeamError("סוכן לא יכול לדווח לעצמו.");

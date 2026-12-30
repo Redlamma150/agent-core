@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** Roles that have a prompt template. */
-export type TemplateRole = "planner" | "builder" | "operator";
+export type TemplateRole = "planner" | "builder" | "operator" | "tester" | "red_team";
 
 export function loadTemplate(role: TemplateRole): string {
   return readFileSync(fileURLToPath(new URL(`./templates/${role}.md`, import.meta.url)), "utf8");
@@ -23,4 +23,19 @@ export const BUILDER_ALLOWED = [
   "Bash(git status:*)",
   "Bash(git diff:*)",
   "Bash(git log:*)",
+];
+
+/** Reviewers read the work and run the project's checks; they never change files. */
+export const REVIEWER_TOOLS = ["Read", "Grep", "Glob", "Bash"];
+export const REVIEWER_ALLOWED = [
+  "Read",
+  "Grep",
+  "Glob",
+  "Bash(npm test:*)",
+  "Bash(npm run:*)",
+  "Bash(npx vitest:*)",
+  "Bash(git status:*)",
+  "Bash(git diff:*)",
+  "Bash(git log:*)",
+  "Bash(git show:*)",
 ];
