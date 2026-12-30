@@ -170,7 +170,7 @@ function Detail({ a, failure }: { a: ApprovalRow; failure: MergeFailure | undefi
         </div>
       </div>
       <div className="bar-fixed">
-        <button type="button" className="btn pri big" disabled={!connected} onClick={() => approveAndLeave()}><Icon name="check" color="#fff" width={2.6} />{a.kind === "split" ? "לפצל לתתי משימות" : a.kind === "plan" ? "אשר והתחל לבנות" : "אשר ומזג"}</button>
+        <button type="button" className="btn pri big" disabled={!connected} onClick={() => approveAndLeave()}><Icon name="check" color="currentColor" width={2.6} />{a.kind === "split" ? "לפצל לתתי משימות" : a.kind === "plan" ? "אשר והתחל לבנות" : "אשר ומזג"}</button>
         <button type="button" className="btn" disabled={!connected} onClick={() => setRejecting(true)}>{a.kind === "split" ? "לבנות כמשימה אחת" : a.kind === "plan" ? "בקש שינוי בתוכנית" : "בקש תיקון (דחה עם הערה)"}</button>
       </div>
       {rejecting && (

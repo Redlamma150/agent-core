@@ -17,8 +17,8 @@ export default defineConfig({
         dir: "rtl",
         start_url: "/",
         display: "standalone",
-        background_color: "#F6F6F3",
-        theme_color: "#F6F6F3",
+        background_color: "#141413",
+        theme_color: "#141413",
         icons: [
           { src: "icon-192.png", sizes: "192x192", type: "image/png" },
           { src: "icon-512.png", sizes: "512x512", type: "image/png" },
@@ -29,6 +29,6 @@ export default defineConfig({
   ],
   // In development the API runs on the core's port; the built app is served by the core itself.
   server: {
-    proxy: Object.fromEntries(["/tasks", "/approvals", "/usage", "/events", "/projects", "/chat", "/push", "/insights", "/settings"].map((p) => [p, "http://127.0.0.1:8787"])),
+    proxy: Object.fromEntries(["/tasks", "/approvals", "/usage", "/events", "/projects", "/chat", "/push", "/insights", "/settings", "/team", "/goals", "/routines", "/budgets"].map((p) => [p, "http://127.0.0.1:8787"])),
   },
 });

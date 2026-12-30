@@ -1,10 +1,11 @@
+/** Words of people, not states (M34): what is happening with the task right now. */
 export const STATUS_LABELS: Record<string, string> = {
   received: "בתור",
-  planning: "בתכנון",
-  in_progress: "בביצוע",
-  awaiting_approval: "ממתינה לאישור",
+  planning: "המתכנן כותב תוכנית",
+  in_progress: "הבונה עובד על זה",
+  awaiting_approval: "מחכה לך",
   merged: "מוזגה",
-  blocked: "חסומה",
+  blocked: "נתקעה",
   stopped: "עצורה",
 };
 
@@ -141,7 +142,7 @@ export function describeChange(c: FileChange): string {
   }
 }
 
-export interface QuotaWindow { percent: number; resets_at: string }
+export interface QuotaWindow { percent: number; resets_at: string; updated_at?: string; ceiling?: number }
 export interface Quota { five_hour: QuotaWindow | null; seven_day: QuotaWindow | null; blocked_until: string | null }
 
 /** "14:00", the clock time of an ISO or database time in the owner's time zone. */
@@ -152,7 +153,7 @@ export const clockTime = (iso: string): string => {
 
 /** A task that is waiting for the subscription quota (not for a time the owner picked). */
 export const waitsForQuota = (t: Pick<TaskRow, "status" | "scheduled_for" | "pause_reason">): boolean =>
-  t.scheduled_for !== null && t.pause_reason === "quota" && ["received", "planning", "in_progress"].includes(t.status);
+  t.scheduled_for !== null && ["quota", "ceiling", "budget"].includes(t.pause_reason ?? "") && ["received", "planning", "in_progress"].includes(t.status);
 
 /** "02:00", or "מחר ב-02:00" when the time is not today. */
 export function scheduleLabel(value: string, now = new Date()): string {
@@ -189,13 +190,19 @@ const STEP_LABELS: Record<string, string> = {
 const NOTE_LABELS: Record<string, string> = {
   agent_error: "הסוכן נתקל בבעיה",
   escalation: "הועברה למודל חזק יותר",
-  budget_warning: "נוצלו 80% מתקרת הטוקנים",
+  budget_warning: "אזהרת תקציב",
   owner_note: "ההערה שלך",
   edited: "הטקסט נערך",
   goal_changed: "היעד השתנה",
   subtask: "נוצרה כתת משימה",
   subtask_added: "נוספה תת משימה",
   review_sent_back: "הבודק החזיר לבונה לתיקון",
+  woken: "הודעה בשיחה העירה את המשימה",
+  routine: "נפתחה מעבודה חוזרת",
+  routine_skipped: "עבודה חוזרת דילגה על ריצה",
+  ceiling_paused: "מחכה: המנוי מעל התקרה",
+  budget_paused: "מחכה: התקציב החודשי נגמר",
+  quota_paused: "מחכה: מכסת המנוי נגמרה",
   split_done: "פוצלה לתתי משימות",
   tests_passed: "בדיקות הפרויקט עברו",
   tests_failed: "בדיקות הפרויקט נכשלו",

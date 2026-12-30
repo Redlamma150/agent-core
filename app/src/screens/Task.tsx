@@ -92,7 +92,7 @@ function TaskView({ base, reload }: { base: TaskRow; reload: () => void }) {
   return (
     <div className="body">
       <div className="group">
-        <StatusPill status={t.status} label={planReview ? "תוכנית ממתינה לאישור" : undefined} reverted={!!t.reverted_at} paused={waitsForQuota(t)} />
+        <StatusPill status={t.status} label={planReview ? "תוכנית ממתינה לאישור" : undefined} reverted={!!t.reverted_at} paused={waitsForQuota(t)} reason={t.pause_reason} />
         <h1 className="h1s">{taskTitle(t)}</h1>
         <div className="row wrap"><AiBadge model={t.ai} /><span className="muted"><bdi>{t.project_name}</bdi> · {formatNumber(t.tokens_used)} טוקנים</span><AssigneeLine assignee={t.assignee} /></div>
       </div>

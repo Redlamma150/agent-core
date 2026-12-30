@@ -129,7 +129,7 @@ export function ChatScreen({ ask }: { ask?: string }) {
           ><Icon name="mic" /></button>
           <input className="field" aria-label="הודעה למתפעל" placeholder={voice.state === "recording" ? `מקליט ${clock(voice.seconds)}…` : voice.state === "transcribing" ? "מתמלל…" : "כתוב הודעה…"} autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
           <button type="button" className="iconbtn" aria-label="צרף תמונה או קובץ" aria-expanded={attaching} disabled={busy || !connected} onClick={() => setAttaching((a) => !a)}><Icon name="file" /></button>
-          <button type="submit" className="iconbtn pri" aria-label="שלח" disabled={busy || !connected || (text.trim() === "" && files.length === 0)}><span style={{ display: "inline-flex", transform: "scaleX(-1)" }}><Icon name="send" size={18} color="#fff" width={2.2} /></span></button>
+          <button type="submit" className="iconbtn pri" aria-label="שלח" disabled={busy || !connected || (text.trim() === "" && files.length === 0)}><span style={{ display: "inline-flex", transform: "scaleX(-1)" }}><Icon name="send" size={18} color="currentColor" width={2.2} /></span></button>
         </form>
       </div>
     </>

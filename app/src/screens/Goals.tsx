@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useApi, useConnected, useTick } from "../hooks";
 import { api } from "../lib/api";
 import { goalLine, goalPercent, type Goal, type TaskRow } from "../lib/format";
-import { Icon, InnerBar, Segmented, Sheet } from "../ui";
+import { Icon, InnerBar, Segmented, Sheet, TopBar } from "../ui";
 import { coreMessage, errorText, State, TaskCard } from "./common";
 
 const STATUS = [
@@ -89,12 +89,10 @@ export function GoalsScreen() {
   const [showClosed, setShowClosed] = useState(false);
   return (
     <>
-      <InnerBar fallback="/tasks" />
-      <div className="body">
-        <div className="row between">
-          <h1 className="h1">יעדים</h1>
-          <button type="button" className="btn pri sm" onClick={() => setCreating(true)}><Icon name="plus" size={16} color="#fff" width={2.4} />יעד חדש</button>
-        </div>
+      <TopBar title="יעדים">
+        <button type="button" className="btn pri sm" onClick={() => setCreating(true)}><Icon name="plus" size={16} color="currentColor" width={2.4} />יעד חדש</button>
+      </TopBar>
+      <div className="body has-nav">
         <p className="muted">יעד מאגד משימות, גם מכמה פרויקטים. הסוכנים מקבלים אותו בכל ריצה, כדי שיבינו למה המשימה חשובה.</p>
         <State q={goals} skeletons={3}>
           {(all) => {

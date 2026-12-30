@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { ApiError } from "../lib/api";
 import { clockTime, relativeTime, scheduleLabel, taskTitle, waitsForQuota, type TaskRow } from "../lib/format";
 import type { Loaded } from "../hooks";
-import { AiBadge, Skeleton, StatusPill } from "../ui";
+import { AiBadge, Skeleton, StatusPill, StatusRing } from "../ui";
 
 export function State<T>({ q, children, skeletons = 2 }: { q: Loaded<T>; children: (data: T) => ReactNode; skeletons?: number }) {
   if (q.data !== null) return <>{children(q.data)}</>;
@@ -45,7 +45,11 @@ export function taskReason(t: TaskRow): string | null {
   if (t.status === "blocked") return t.reason ?? "הסוכן לא הצליח להמשיך.";
   if (t.status === "awaiting_approval") return "הסוכן סיים, צריך את האישור שלך";
   if (t.status === "stopped") return t.reason;
-  if (waitsForQuota(t)) return `המכסה של המנוי נגמרה. תמשיך לבד אחרי ${clockTime(t.scheduled_for!)}`;
+  if (waitsForQuota(t)) {
+    if (t.pause_reason === "ceiling") return `המנוי מעל התקרה שקבעת. תמשיך לבד אחרי ${clockTime(t.scheduled_for!)}`;
+    if (t.pause_reason === "budget") return "התקציב החודשי נגמר. אפשר להגדיל אותו במסך הצריכה";
+    return `המכסה של המנוי נגמרה. תמשיך לבד אחרי ${clockTime(t.scheduled_for!)}`;
+  }
   if (t.status === "received" && t.scheduled_for) return `מתוזמנת: תתחיל ${scheduleLabel(t.scheduled_for)}`;
   return null;
 }
@@ -56,7 +60,7 @@ export function TaskCard({ t, now, queue }: { t: TaskRow; now: number; queue?: n
   return (
     <a className="card" href={`#/tasks/${t.id}`}>
       <div className="row between">
-        <StatusPill status={t.status} reverted={!!t.reverted_at} paused={waitsForQuota(t)} />
+        <span className="row" style={{ gap: 8 }}><StatusRing status={t.status} /><StatusPill status={t.status} reverted={!!t.reverted_at} paused={waitsForQuota(t)} reason={t.pause_reason} /></span>
         <span className="muted">{queue ? `מקום ${queue} בתור · ` : ""}{relativeTime(t.updated_at, now)}</span>
       </div>
       <div className="ttl clamp2">{taskTitle(t)}</div>
