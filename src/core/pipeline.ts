@@ -35,6 +35,8 @@ export interface TaskDriver {
   continueTask(taskId: number, note?: string): Task;
   /** Starts a new task with the same project and text. */
   duplicate(taskId: number): Task;
+  /** Wakes a task that waits on the owner after a message in its conversation. True when it was woken. */
+  wake?(taskId: number): boolean;
   /** `stash` (approve only): set the owner's unsaved changes aside for the merge. `warning` says when they could not be put back. */
   resolveApproval(approvalId: number, approve: boolean, note?: string, opts?: { stash?: boolean }): Promise<Approval & { warning?: string }>;
   /** Undoes the merge of a task with a revert commit; `unrevert` merges it back. The task stays `merged`. */
@@ -45,17 +47,22 @@ export interface TaskDriver {
 }
 
 const TERMINAL = new Set(["merged", "stopped"]);
+export const MAX_PARALLEL = 3;
 const SCREENSHOT_LIMIT_MS = 90_000;
 
 /**
  * Runs a task end to end: planner (read-only) -> builder on branch `task-<id>` -> approval request.
- * Approve merges the branch, reject sends the notes back to the builder. Tasks run one at a time.
+ * Approve merges the branch, reject sends the notes back to the builder. Tasks run one at a time by default; up to
+ * three can run in parallel (setting `run.parallel`), never two of the same project.
  */
 export class Pipeline implements TaskDriver {
   private active = new Map<number, AbortController>();
   /** Tasks queued but not started yet, so a second start (double tap) cannot run the same task twice. */
   private waiting = new Set<number>();
-  private queue: Promise<void> = Promise.resolve();
+  private pending: { taskId: number; notes?: string }[] = [];
+  /** Running tasks and their project. */
+  private running = new Map<number, number>();
+  private idlers: (() => void)[] = [];
 
   constructor(
     private d: { db: Db; tasks: TaskService; approvals: ApprovalService; runner: AgentRunner; budget: BudgetService; git: GitService; activity?: ActivityService; media?: MediaService; screenshots?: ScreenshotService; settings?: SettingsService; team?: TeamService; goals?: GoalService; comments?: CommentService; quota?: QuotaService; timeoutMs?: number },
@@ -65,33 +72,81 @@ export class Pipeline implements TaskDriver {
   start(taskId: number, notes?: string): void {
     if (this.waiting.has(taskId)) return;
     this.waiting.add(taskId);
-    this.queue = this.queue.then(async () => {
-      this.waiting.delete(taskId);
-      // The subscription refused work a moment ago: do not spend calls on it, wait with the others.
-      const until = this.d.quota?.blockedUntil();
-      if (until && ["received", "planning", "in_progress"].includes(this.d.tasks.get(taskId).status)) return void this.pauseForQuota(taskId, until);
-      const abort = new AbortController();
-      this.active.set(taskId, abort);
-      let timer: NodeJS.Timeout | undefined;
-      // After the time limit the task is blocked and the agent is told to stop. The queue moves on even if the agent
-      // ignores that: one hung task must never hold up all the others.
-      const timedOut = new Promise<void>((resolve) => {
-        const limit = this.d.timeoutMs;
-        if (!limit) return;
-        timer = setTimeout(() => {
-          this.timeOut(taskId, abort, limit);
-          resolve();
-        }, limit);
+    this.pending.push({ taskId, notes });
+    this.pump();
+  }
+
+  /** How many tasks may run at once (setting `run.parallel`, 1 to 3). Tasks of one project always run one at a time. */
+  private slots(): number {
+    const n = Number(this.d.settings?.get("run.parallel") ?? 1);
+    return Number.isInteger(n) && n >= 1 && n <= MAX_PARALLEL ? n : 1;
+  }
+
+  /** Starts queued tasks while slots are free, oldest first, skipping a task whose project already has one running. */
+  private pump(): void {
+    while (this.running.size < this.slots()) {
+      const busy = new Set(this.running.values());
+      const i = this.pending.findIndex((p) => !this.running.has(p.taskId) && !busy.has(this.projectOf(p.taskId)));
+      if (i < 0) break;
+      const [next] = this.pending.splice(i, 1);
+      this.waiting.delete(next!.taskId);
+      this.running.set(next!.taskId, this.projectOf(next!.taskId));
+      void this.run(next!.taskId, next!.notes).finally(() => {
+        this.running.delete(next!.taskId);
+        this.pump();
+        if (this.running.size === 0 && this.pending.length === 0) for (const done of this.idlers.splice(0)) done();
       });
-      try {
-        await Promise.race([this.drive(taskId, abort.signal, notes), timedOut]);
-      } catch (err) {
-        this.fail(taskId, err);
-      } finally {
-        clearTimeout(timer);
-        this.active.delete(taskId);
-      }
+    }
+  }
+
+  private projectOf(taskId: number): number {
+    try {
+      return this.d.tasks.get(taskId).project_id;
+    } catch {
+      return -taskId; // a vanished task: let it run (and fail fast) without holding up a project
+    }
+  }
+
+  private async run(taskId: number, notes?: string): Promise<void> {
+    // The subscription refused work a moment ago: do not spend calls on it, wait with the others.
+    const until = this.d.quota?.blockedUntil();
+    if (until && ["received", "planning", "in_progress"].includes(this.d.tasks.get(taskId).status)) return void this.pauseForQuota(taskId, until);
+    const abort = new AbortController();
+    this.active.set(taskId, abort);
+    let timer: NodeJS.Timeout | undefined;
+    // After the time limit the task is blocked and the agent is told to stop. The queue moves on even if the agent
+    // ignores that: one hung task must never hold up all the others.
+    const timedOut = new Promise<void>((resolve) => {
+      const limit = this.d.timeoutMs;
+      if (!limit) return;
+      timer = setTimeout(() => {
+        this.timeOut(taskId, abort, limit);
+        resolve();
+      }, limit);
     });
+    try {
+      await Promise.race([this.drive(taskId, abort.signal, notes), timedOut]);
+    } catch (err) {
+      this.fail(taskId, err);
+    } finally {
+      clearTimeout(timer);
+      this.active.delete(taskId);
+    }
+  }
+
+  /**
+   * A message from the owner (or the operator in the owner's name) wakes a task that waits on them: a blocked task, or
+   * one the owner stopped, continues and reads the message. Returns true when the task was woken.
+   */
+  wake(taskId: number): boolean {
+    if (this.d.settings?.get("wake.on_comment") === "off") return false;
+    const task = this.d.tasks.get(taskId);
+    if (task.deleted_at || task.archived_at) return false;
+    const waits = task.status === "blocked" || (task.status === "stopped" && task.pause_reason !== "split");
+    if (!waits) return false;
+    this.continueTask(taskId);
+    this.d.tasks.note(taskId, "woken", "הודעה בשיחה העירה את המשימה");
+    return true;
   }
 
   /** The task ran longer than allowed: park it as blocked (the owner gets the "stuck" alert) and abort the agent. */
@@ -111,7 +166,8 @@ export class Pipeline implements TaskDriver {
 
   /** Resolves when every queued task run has finished (used by tests and graceful shutdown). */
   idle(): Promise<void> {
-    return this.queue;
+    if (this.running.size === 0 && this.pending.length === 0) return Promise.resolve();
+    return new Promise((done) => this.idlers.push(done));
   }
 
   /** Picks up tasks that were mid-flight when the core restarted. */

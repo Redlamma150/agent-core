@@ -1,5 +1,6 @@
 import type { Db } from "../db/index.js";
 import type { TaskDriver } from "./pipeline.js";
+import type { RoutineService } from "./routines.js";
 import { sqliteTime, type TaskService } from "./tasks.js";
 
 /** The next time the clock shows `hour`:00 (today if it has not passed yet, otherwise tomorrow), in the computer's local time. */
@@ -12,7 +13,7 @@ export function nextNight(now: Date, hour: number): Date {
 
 /** Starts tasks the owner scheduled ("tonight") once their time has come. Runs on a timer; a restart loses nothing. */
 export class Scheduler {
-  constructor(private db: Db, private tasks: TaskService, private driver: TaskDriver) {}
+  constructor(private db: Db, private tasks: TaskService, private driver: TaskDriver, private routines?: RoutineService) {}
 
   /** Starts every scheduled task that is due and returns how many were started. */
   runDue(now = new Date()): number {
@@ -23,6 +24,7 @@ export class Scheduler {
       this.tasks.clearSchedule(id);
       this.driver.start(id);
     }
-    return due.length;
+    // Routines open their tasks on the same tick (M32).
+    return due.length + (this.routines?.runDue(now) ?? 0);
   }
 }
