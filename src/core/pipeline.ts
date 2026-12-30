@@ -3,7 +3,7 @@ import { resolve, sep } from "node:path";
 import { executeAgent } from "../agents/execute.js";
 import type { Handoff } from "../agents/contract.js";
 import type { AgentRunner } from "../agents/runner.js";
-import { BUILDER_ALLOWED, BUILDER_TOOLS, loadTemplate, PLANNER_TOOLS } from "../agents/templates.js";
+import { BUILDER_ALLOWED, BUILDER_TOOLS, loadTemplate, PLANNER_TOOLS, REVIEWER_ALLOWED, REVIEWER_TOOLS } from "../agents/templates.js";
 import type { Db } from "../db/index.js";
 import type { ActivityService } from "./activity.js";
 import type { MediaService } from "./media.js";
@@ -165,6 +165,13 @@ export class Pipeline implements TaskDriver {
       this.start(task.id, approve ? undefined : note);
       return resolved;
     }
+    // A proposed split: approving creates the subtasks and starts them; declining builds the task as one.
+    if (approval.kind === "split") {
+      const resolved = approvals.resolve(approvalId, approve, note);
+      if (approve) this.split(task.id);
+      else this.start(task.id, note);
+      return resolved;
+    }
     let warning: string | undefined;
     if (approve && approval.status === "pending") {
       if (!task.base_branch) throw new Error(`task ${task.id} has no base branch recorded`);
@@ -230,6 +237,7 @@ export class Pipeline implements TaskDriver {
     if (task.status === "planning") {
       plan = await this.plan(task, signal, notes);
       if (!plan) return; // blocked or stopped; already recorded
+      if (proposesSplit(task, plan) && !this.splitDeclined(taskId)) return void this.requestSplit(task, plan);
       if (task.review_plan === 1) return void this.requestPlanReview(task, plan); // the owner approves the plan first
       task = tasks.transition(taskId, "in_progress", "plan ready");
     }
@@ -261,7 +269,7 @@ export class Pipeline implements TaskDriver {
     return out.handoff;
   }
 
-  private async build(task: Task, plan: Handoff | null, notes: string | undefined, signal: AbortSignal): Promise<void> {
+  private async build(task: Task, plan: Handoff | null, notes: string | undefined, signal: AbortSignal, round = 0, reviewNotes?: string): Promise<void> {
     const { tasks, approvals, git } = this.d;
     const project = this.project(task);
     const prepared = await git.prepare(project.repo_path, task.id, task.base_branch);
@@ -270,6 +278,7 @@ export class Pipeline implements TaskDriver {
     const parts = [`Task ${task.id}: ${task.description}`];
     if (plan) parts.push(`Plan from the planner:\n${plan.summary}\nSteps:\n${plan.open_items.map((s, i) => `${i + 1}. ${s}`).join("\n")}`);
     if (notes) parts.push(`The owner rejected the previous attempt with these notes. Address all of them:\n${notes}`);
+    if (reviewNotes) parts.push(`The tester checked your previous attempt and found these problems. Fix all of them, and nothing else:\n${reviewNotes}`);
     parts.push("Your current directory is the task's git worktree. Implement the task there.");
     const context = projectContext(project);
     if (context) parts.push(context.trim());
@@ -316,17 +325,102 @@ export class Pipeline implements TaskDriver {
     const files = await git.changedFiles(project.repo_path, prepared.base, prepared.branch);
     if (files.length === 0) return void tasks.transition(task.id, "blocked", "הבונה סיים בלי לשנות שום קובץ", "הסוכן סיים בלי לשנות אף קובץ");
 
+    this.d.comments?.add(task.id, "builder", out.handoff.summary || "סיימתי את העבודה.");
     this.recordChanges(task.id, await git.changeSummary(project.repo_path, prepared.base, prepared.branch).catch(() => []));
     const tests = project.test_command ? await this.verify(task.id, project.test_command, prepared.worktree) : null;
+
+    const review = await this.review(task, plan, { worktree: prepared.worktree, base: prepared.base, files, tests, final: round >= this.reviewRounds() }, signal);
+    if (!review) return; // paused, blocked or stopped while reviewing; already recorded
+    if (review.sendBack) {
+      tasks.note(task.id, "review_sent_back", `הבודק החזיר את העבודה לבונה (סבב ${round + 1})`);
+      return this.build(tasks.get(task.id), plan, notes, signal, round + 1, review.sendBack);
+    }
 
     const lines = [`הבונה סיים את משימה #${task.id} בענף ${prepared.branch}\u200F.`, out.handoff.summary, `קבצים ששונו (${files.length}):\n${files.join("\n")}`];
     if (out.handoff.open_items.length > 0) lines.push(`שים לב: ${out.handoff.open_items.join("; ")}`);
     if (tests) lines.push(tests);
+    lines.push(...review.lines);
     const shots = await this.capture(task.id, { repo: project.repo_path, base: prepared.base, worktree: prepared.worktree, changedFiles: files });
     if (shots) lines.push(shots);
     if (plan?.needs_approval) lines.push("המתכנן סימן את המשימה כרגישה, כדאי לבדוק היטב לפני אישור.");
-    this.d.comments?.add(task.id, "builder", out.handoff.summary || "סיימתי את העבודה.");
     approvals.request(task.id, lines.join("\n"));
+  }
+
+  private reviewRounds(): number {
+    return this.d.settings?.reviewRounds() ?? 0;
+  }
+
+  /**
+   * The tester checks every build (unless turned off); while rounds are left, problems it must see fixed go back to the
+   * builder. On the final round the red team also looks at sensitive work. Their verdicts go into the approval request
+   * and the task's conversation. Returns null when the task paused, blocked or stopped meanwhile.
+   */
+  private async review(task: Task, plan: Handoff | null, ctx: { worktree: string; base: string; files: string[]; tests: string | null; final: boolean }, signal: AbortSignal): Promise<{ lines: string[]; sendBack?: string } | null> {
+    const { settings, team } = this.d;
+    const lines: string[] = [];
+    if (settings?.testerOn() && !team?.isPaused("tester")) {
+      const out = await this.reviewer(task, "tester", plan, ctx, signal);
+      if (!out) return null;
+      const problems = out.needs_approval && out.open_items.length > 0;
+      if (problems && !ctx.final) return { lines, sendBack: out.open_items.map((s, i) => `${i + 1}. ${s}`).join("\n") };
+      lines.push(`הבודק: ${out.summary}`);
+      if (out.open_items.length > 0) lines.push(`${problems ? "הבודק מצא בעיות שלא תוקנו" : "הערות של הבודק"}:\n${out.open_items.map((s) => `- ${s}`).join("\n")}`);
+    }
+    const mode = settings?.redTeamMode() ?? "off";
+    if ((mode === "always" || (mode === "auto" && isSensitive(task, plan, ctx.files))) && !team?.isPaused("red_team")) {
+      const out = await this.reviewer(task, "red_team", plan, ctx, signal);
+      if (!out) return null;
+      lines.push(`הצוות האדום: ${out.summary}`);
+      if (out.open_items.length > 0) lines.push(`${out.needs_approval ? "הצוות האדום מצא בעיות אבטחה שכדאי לתקן לפני מיזוג" : "הערות של הצוות האדום"}:\n${out.open_items.map((s) => `- ${s}`).join("\n")}`);
+    }
+    return { lines };
+  }
+
+  private async reviewer(task: Task, role: "tester" | "red_team", plan: Handoff | null, ctx: { worktree: string; base: string; files: string[]; tests: string | null }, signal: AbortSignal): Promise<Handoff | null> {
+    this.d.activity?.record(task.id, "system", role === "tester" ? "Review" : "Security review", null);
+    const parts = [`Task ${task.id}: ${task.description}`, `The builder's work is committed on the current branch. The base branch is "${ctx.base}": run \`git diff ${ctx.base}...HEAD\` to see it.`, `Files changed (${ctx.files.length}):\n${ctx.files.slice(0, 80).join("\n")}`];
+    if (plan) parts.push(`The planner's plan:\n${plan.summary}\n${plan.open_items.map((s, i) => `${i + 1}. ${s}`).join("\n")}`);
+    if (ctx.tests) parts.push(`The project's own tests already ran: ${ctx.tests}`);
+    const talk = this.d.comments?.promptNote(task.id).trim();
+    if (talk) parts.push(talk);
+    const out = await executeAgent(this.d, {
+      taskId: task.id,
+      role,
+      systemPrompt: loadTemplate(role),
+      prompt: parts.join("\n\n"),
+      cwd: ctx.worktree,
+      tools: REVIEWER_TOOLS,
+      allowedTools: REVIEWER_ALLOWED,
+      permissionMode: "dontAsk",
+      maxTurns: 25,
+      signal,
+    });
+    if (out.kind === "paused") this.pauseForQuota(task.id, out.until);
+    if (out.kind !== "completed") return null;
+    this.d.db.prepare("INSERT INTO steps (task_id, agent, status, summary, handoff) VALUES (?, ?, 'done', ?, ?)").run(task.id, role, out.handoff.summary, JSON.stringify(out.handoff));
+    const items = out.handoff.open_items.length > 0 ? `\n\n${out.handoff.open_items.map((s) => `- ${s}`).join("\n")}` : "";
+    this.d.comments?.add(task.id, role, `${out.handoff.summary}${items}`);
+    return out.handoff;
+  }
+
+  /** Shows the owner the planner's proposed split and waits for a decision. */
+  private requestSplit(task: Task, plan: Handoff): void {
+    const subs = plan.subtasks ?? [];
+    const lines = [`המתכנן מציע לפצל את משימה #${task.id} ל־${subs.length} משימות קטנות:`, subs.map((s, i) => `${i + 1}. ${s}`).join("\n"), `אם תאשר, כל חלק ייבנה ויגיע אליך לאישור בנפרד. אם לא, המשימה תיבנה כמשימה אחת לפי התוכנית:\n${plan.summary}`];
+    this.d.approvals.request(task.id, lines.join("\n\n"), new Date(), "split");
+  }
+
+  private splitDeclined(taskId: number): boolean {
+    return this.d.db.prepare("SELECT 1 FROM approvals WHERE task_id = ? AND kind = 'split' AND status = 'rejected' LIMIT 1").get(taskId) !== undefined;
+  }
+
+  /** Creates the approved subtasks and starts them. The parent rests as stopped with pause_reason 'split'. */
+  private split(taskId: number): void {
+    const plan = this.savedPlan(taskId);
+    const subs = plan?.subtasks ?? [];
+    this.d.db.prepare("UPDATE tasks SET pause_reason = 'split' WHERE id = ?").run(taskId);
+    this.d.tasks.note(taskId, "split_done", `פוצלה ל־${subs.length} תתי משימות`);
+    for (const description of subs) this.start(this.d.tasks.createSubtask(taskId, description).id);
   }
 
   /** Runs the project's tests and records the outcome; a failure does not block the task, the owner sees it in the approval. */
@@ -465,4 +559,17 @@ export function projectContext(project: { repo_path: string; context_file: strin
 export function planComment(plan: Handoff): string {
   const steps = plan.open_items.map((s, i) => `${i + 1}. ${s}`).join("\n");
   return steps ? `${plan.summary}\n\n${steps}` : plan.summary;
+}
+
+/** The planner proposed a split worth asking about: two parts or more, and the task is not a subtask itself. */
+export function proposesSplit(task: Task, plan: Handoff): boolean {
+  return (plan.subtasks?.length ?? 0) >= 2 && task.split_parent_id === null;
+}
+
+/** Paths that make a change worth a security look in "auto" mode. */
+const SENSITIVE_PATH = /(auth|login|session|token|secret|passw|crypt|permission|acl|payment|billing|checkout|stripe|\.env|migration|schema\.sql|security|cors|firewall|docker|nginx|server\.(t|j)s)/i;
+
+/** Work the red team looks at in "auto" mode: flagged by the owner, marked risky by the planner, or touching sensitive files. */
+export function isSensitive(task: Task, plan: Handoff | null, files: string[]): boolean {
+  return task.flagged === 1 || plan?.needs_approval === true || files.some((f) => SENSITIVE_PATH.test(f));
 }

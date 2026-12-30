@@ -15,7 +15,7 @@ import { LiveEnvironment, PreviewFrame, useShots } from "./Preview";
 
 interface ActivityRow { id: number; agent: string; tool: string; target: string | null; created_at: string }
 interface StepRow { id: number; agent: string; status: string; from_status: string | null; to_status: string | null; summary: string | null; created_at: string }
-interface ApprovalRow { id: number; task_id: number; kind: "plan" | "work"; request_text: string; reminders_sent: number; created_at: string }
+interface ApprovalRow { id: number; task_id: number; kind: "plan" | "work" | "split"; request_text: string; reminders_sent: number; created_at: string }
 
 type Act = (path: string, method?: string, body?: unknown) => Promise<void>;
 const TABS = [["overview", "סקירה"], ["talk", "שיחה"], ["preview", "תצוגה"], ["gallery", "גלריה"], ["history", "היסטוריה"]] as const;

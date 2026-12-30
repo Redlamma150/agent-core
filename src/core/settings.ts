@@ -33,4 +33,23 @@ export class SettingsService {
   setRoleModel(role: AgentRole, model: string | null): void {
     this.set(`model.${role}`, model);
   }
+
+  /** The tester checks every build before it reaches the owner. On unless the owner turned it off. */
+  testerOn(): boolean {
+    return this.get("review.tester") !== "off";
+  }
+  /** When the red team runs: "auto" only on sensitive work (the default), "always", or "off". */
+  redTeamMode(): RedTeamMode {
+    const v = this.get("review.red_team");
+    return v === "always" || v === "off" ? v : "auto";
+  }
+  /** How many times the tester may send a build back to the builder before the owner sees it. */
+  reviewRounds(): number {
+    const raw = this.get("review.rounds");
+    if (raw === null) return 1;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 && n <= 3 ? n : 1;
+  }
 }
+
+export type RedTeamMode = "auto" | "always" | "off";

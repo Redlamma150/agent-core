@@ -34,7 +34,11 @@ async function setup(behaviour: Partial<Record<Role, Behaviour>> = {}, timeoutMs
   const approvals = new ApprovalService(db, tasks, { reminderMinutes: 10, reminderCount: 2 });
   const calls: Call[] = [];
   const query: QueryFn = async function* ({ prompt, options }) {
-    const role: Role = String(options.systemPrompt).includes("planner agent") ? "planner" : "builder";
+    const sp = String(options.systemPrompt);
+    const taskNo = Number(/Task (\d+)/.exec(prompt)?.[1]);
+    // Reviewers (M31) pass by default; these tests are about the planner and the builder.
+    if (sp.includes("tester agent") || sp.includes("red team agent")) return void (yield done({ ...handoff(taskNo, "planner"), agent: sp.includes("tester") ? "tester" : "red_team" }));
+    const role: Role = sp.includes("planner agent") ? "planner" : "builder";
     const call = { role, options, prompt };
     calls.push(call);
     const custom = behaviour[role];

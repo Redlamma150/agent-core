@@ -25,11 +25,19 @@ describe("team (M28)", () => {
     expect(list.map((m) => m.role)).toEqual(["operator", "planner", "builder", "tester", "red_team"]);
     expect(list.find((m) => m.role === "operator")!.reports_to).toBeNull();
     expect(list.find((m) => m.role === "builder")!.reports_to).toBe("planner");
-    expect(list.find((m) => m.role === "tester")!.status).toBe("planned");
+    expect(list.find((m) => m.role === "tester")!.status).toBe("active"); // M31: the tester and red team work now
 
     team.update("builder", { name: "דני" });
     new TeamService(db, settings); // a restart must not overwrite owner edits
     expect(team.get("builder").name).toBe("דני");
+  });
+
+  it("wakes up the tester and red team that an older version left as placeholders", () => {
+    const { db, settings } = setup();
+    db.prepare("UPDATE agents SET status = 'planned' WHERE role IN ('tester','red_team')").run();
+    const again = new TeamService(db, settings);
+    expect(again.get("tester").status).toBe("active");
+    expect(again.get("red_team").status).toBe("active");
   });
 
   it("refuses loops in the org chart", () => {
@@ -47,8 +55,10 @@ describe("team (M28)", () => {
     expect(team.get("planner").model).toBe("haiku");
     team.update("planner", { model: "sonnet" }); // the default clears the override
     expect(settings.roleModel("planner")).toBeUndefined();
-    expect(() => team.update("tester", { model: "haiku" })).toThrow(TeamError);
-    expect(() => team.update("red_team", { status: "paused" })).toThrow(TeamError);
+    expect(() => team.update("operator", { model: "haiku" })).toThrow(TeamError);
+    expect(() => team.update("operator", { status: "paused" })).toThrow(TeamError);
+    team.update("red_team", { status: "paused" });
+    expect(team.isPaused("red_team")).toBe(true);
   });
 
   it("counts a member's work from the last 7 days and shows what it works on now", () => {
