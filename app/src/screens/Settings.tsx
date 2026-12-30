@@ -2,14 +2,29 @@ import { useEffect, useState } from "react";
 import { disablePush, enablePush, pushEnabled, pushSupported } from "../lib/push";
 import { useApi } from "../hooks";
 import { api } from "../lib/api";
-import { InnerBar, Toggle } from "../ui";
+import { themeStore } from "../lib/theme";
+import { InnerBar, Segmented, Toggle } from "../ui";
+
+interface CoreSettings {
+  auto_stash: boolean;
+  auto_resume: boolean;
+  review_tester: boolean;
+  review_red_team: "auto" | "always" | "off";
+  run_parallel: number;
+  wake_on_comment: boolean;
+  ceiling_five_hour: number;
+  ceiling_seven_day: number;
+}
 import { useUndo } from "../undo";
 
 /** Gemini is off and hidden by default, and stays out of every other screen. It has no switch here until the core supports it. */
 export function SettingsScreen({ onLogout }: { onLogout: () => void }) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const { notify } = useUndo();
-  const core = useApi<{ auto_stash: boolean; auto_resume: boolean }>("/settings");
+  const core = useApi<CoreSettings>("/settings");
+  const [theme, setTheme] = useState(themeStore.get());
+  const put = (body: Partial<CoreSettings>) => api("/settings", { method: "PUT", body }).then(core.reload, () => notify("לא הצלחתי לעדכן את ההגדרה."));
+  const c = core.data;
 
   useEffect(() => {
     void pushEnabled().then(setEnabled, () => setEnabled(false));
@@ -27,7 +42,7 @@ export function SettingsScreen({ onLogout }: { onLogout: () => void }) {
 
   return (
     <>
-      <InnerBar fallback="/tasks" />
+      <InnerBar fallback="/more" />
       <div className="body">
         <h1 className="h1s">הגדרות</h1>
 
@@ -47,15 +62,46 @@ export function SettingsScreen({ onLogout }: { onLogout: () => void }) {
             label="המשך אוטומטי אחרי מכסה"
             sub="כשמכסת המנוי נגמרת, המשימה מחכה וממשיכה לבד. כבוי: היא נחסמת ואתה ממשיך אותה"
             checked={core.data?.auto_resume !== false}
-            onChange={core.data === null ? undefined : () => api("/settings", { method: "PUT", body: { auto_resume: core.data?.auto_resume === false } }).then(core.reload, () => notify("לא הצלחתי לעדכן את ההגדרה."))}
+            onChange={c ? () => put({ auto_resume: c.auto_resume === false }) : undefined}
           />
           <Toggle
             label="שמור שינויים בצד לפני מיזוג"
             sub="שינויים שלא נשמרו בפרויקט לא יעצרו מיזוג. הם חוזרים אחריו"
             checked={core.data?.auto_stash === true}
-            onChange={core.data === null ? undefined : () => api("/settings", { method: "PUT", body: { auto_stash: !core.data?.auto_stash } }).then(core.reload, () => notify("לא הצלחתי לעדכן את ההגדרה."))}
+            onChange={c ? () => put({ auto_stash: !c.auto_stash }) : undefined}
           />
           <Toggle label="עצור משימה שתקועה 45 דקות" sub="כבר פעיל תמיד. ניתן להגדרה בקובץ ההגדרות של הליבה" checked={true} soon />
+        </div>
+
+        <h2 className="h2">מראה</h2>
+        <div className="card">
+          <Segmented label="מראה" value={theme} onChange={(t) => { themeStore.set(t); setTheme(t); }} options={[{ value: "dark", label: "כהה" }, { value: "light", label: "בהיר" }]} />
+          <span className="muted">נשמר במכשיר הזה.</span>
+        </div>
+
+        <h2 className="h2">בדיקה לפני שזה מגיע אליך</h2>
+        <div className="card" style={{ gap: 14 }}>
+          <Toggle label="הבודק בודק כל עבודה" sub="מריץ בדיקות וקורא את השינוי. בעיה שחייבת תיקון חוזרת לבונה לפני שאתה רואה" checked={c?.review_tester !== false} onChange={c ? () => put({ review_tester: !c.review_tester }) : undefined} />
+          <span className="label">צוות אדום</span>
+          <Segmented label="מתי הצוות האדום רץ" value={c?.review_red_team ?? "auto"} onChange={(v) => put({ review_red_team: v })} options={[{ value: "auto", label: "רק ברגיש" }, { value: "always", label: "תמיד" }, { value: "off", label: "אף פעם" }]} />
+        </div>
+
+        <h2 className="h2">איך הצוות עובד</h2>
+        <div className="card" style={{ gap: 14 }}>
+          <span className="label">כמה משימות במקביל</span>
+          <Segmented label="כמה משימות במקביל" value={String(c?.run_parallel ?? 1) as "1" | "2" | "3"} onChange={(v) => put({ run_parallel: Number(v) })} options={[{ value: "1", label: "אחת" }, { value: "2", label: "שתיים" }, { value: "3", label: "שלוש" }]} />
+          <span className="muted">משימות של אותו פרויקט תמיד רצות אחת אחרי השנייה.</span>
+          <Toggle label="הודעה מעירה משימה" sub="כשאתה כותב בשיחה של משימה תקועה או עצורה, היא ממשיכה וקוראת את ההודעה" checked={c?.wake_on_comment !== false} onChange={c ? () => put({ wake_on_comment: !c.wake_on_comment }) : undefined} />
+        </div>
+
+        <h2 className="h2">תקרה על המנוי של Claude</h2>
+        <div className="card" style={{ gap: 14 }}>
+          <span className="muted">מעל התקרה המערכת לא מתחילה עבודה חדשה, כדי שיישאר לך מקום לעבוד בעצמך ב־Claude Code.</span>
+          <span className="label">5 השעות האחרונות</span>
+          <Segmented label="תקרה על 5 השעות" value={String(c?.ceiling_five_hour ?? 70) as string} onChange={(v) => put({ ceiling_five_hour: Number(v) })} options={["50", "70", "85", "100"].map((v) => ({ value: v, label: v === "100" ? "בלי" : `${v}%` }))} />
+          <span className="label">השבוע</span>
+          <Segmented label="תקרה על השבוע" value={String(c?.ceiling_seven_day ?? 85) as string} onChange={(v) => put({ ceiling_seven_day: Number(v) })} options={["70", "85", "95", "100"].map((v) => ({ value: v, label: v === "100" ? "בלי" : `${v}%` }))} />
+          <a className="btn" href="#/usage">לראות צריכה ותקציבים</a>
         </div>
 
         <button type="button" className="btn dan" onClick={onLogout}>התנתק ומחק טוקן מהמכשיר</button>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityLabel, goalLine, goalPercent, GROUPS, relativeTime, stageOf, stepLabel, taskTitle, formatDate, parseDbDate, statusLabel } from "../app/src/lib/format.js";
+import { activityLabel, goalLine, goalPercent, GROUPS, relativeTime, stageOf, stepLabel, taskTitle, formatDate, parseDbDate, statusLabel, waitsForQuota } from "../app/src/lib/format.js";
 import { parseSse } from "../app/src/lib/sse.js";
 
 describe("parseSse", () => {
@@ -73,5 +73,18 @@ describe("goal progress", () => {
     expect(goalLine(g(2, 2))).toBe("כל המשימות מוזגו");
     expect(goalLine(g(4, 1, 1, 2))).toBe("אחת דורשת אותך · 2 בעבודה");
     expect(goalLine(g(3, 1))).toBe("אין משימות בעבודה כרגע");
+  });
+});
+
+describe("M34 words and waiting", () => {
+  it("says what happens in people's words", () => {
+    expect(statusLabel("in_progress")).toBe("הבונה עובד על זה");
+    expect(statusLabel("awaiting_approval")).toBe("מחכה לך");
+  });
+  it("a task waiting for the ceiling or the monthly budget waits like one waiting for the quota", () => {
+    const base = { status: "planning", scheduled_for: "2027-01-01 10:00:00" };
+    expect(waitsForQuota({ ...base, pause_reason: "ceiling" })).toBe(true);
+    expect(waitsForQuota({ ...base, pause_reason: "budget" })).toBe(true);
+    expect(waitsForQuota({ ...base, pause_reason: "split" })).toBe(false);
   });
 });

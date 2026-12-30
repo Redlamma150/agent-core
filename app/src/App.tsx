@@ -3,6 +3,10 @@ import { ConnectedContext, LiveContext, useApi, useRoute } from "./hooks";
 import { api, consumeTokenFromHash, setUnauthorizedHandler, streamEvents, tokenStore } from "./lib/api";
 import { ApprovalDetailScreen, ApprovalsScreen } from "./screens/Approvals";
 import { ChatScreen } from "./screens/Chat";
+import { ClaudeUsageScreen } from "./screens/ClaudeUsage";
+import { HomeScreen } from "./screens/Home";
+import { MoreScreen } from "./screens/More";
+import { RoutinesScreen } from "./screens/Routines";
 import { GoalScreen, GoalsScreen } from "./screens/Goals";
 import { InsightsScreen } from "./screens/Insights";
 import { LoginScreen } from "./screens/Login";
@@ -13,21 +17,27 @@ import { TaskScreen } from "./screens/Task";
 import { TeamScreen } from "./screens/Team";
 import { ListScreen, TasksScreen } from "./screens/Tasks";
 import { Icon, type IconName } from "./ui";
+import { applyTheme } from "./lib/theme";
 import { UndoProvider, useUndo } from "./undo";
 
+/** M34: four tabs and "עוד", Paperclip-style. Approvals live on the home screen and in "עוד". */
 const TABS: { path: string; label: string; icon: IconName }[] = [
+  { path: "/home", label: "בית", icon: "home" },
   { path: "/tasks", label: "משימות", icon: "tasks" },
-  { path: "/approvals", label: "אישורים", icon: "approvals" },
-  { path: "/chat", label: "מתפעל", icon: "chat" },
-  { path: "/projects", label: "פרויקטים", icon: "projects" },
-  { path: "/insights", label: "תובנות", icon: "insights" },
+  { path: "/team", label: "צוות", icon: "team" },
+  { path: "/goals", label: "יעדים", icon: "goal" },
+  { path: "/more", label: "עוד", icon: "more" },
 ];
 
 /** Screens that show the bottom bar. Every other screen is an inner one: back button on top, no bar. */
-const MAIN = new Set(TABS.map((t) => t.path));
+const MAIN = new Set([...TABS.map((t) => t.path), "/", "/approvals", "/chat", "/projects", "/insights", "/usage", "/routines"]);
+/** The tab a screen belongs to, so the bar shows where you are. */
+const TAB_OF: Record<string, string> = { "/": "/home", "/approvals": "/more", "/chat": "/more", "/projects": "/more", "/insights": "/more", "/usage": "/more", "/routines": "/more" };
+
 const pathOf = (route: string) => route.split("?")[0] ?? route;
 
 export function App() {
+  useEffect(applyTheme, []);
   const [authed, setAuthed] = useState(() => {
     consumeTokenFromHash();
     return tokenStore.get() !== null;
@@ -59,7 +69,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <UndoProvider low={!main} onSettled={() => setLive((n) => n + 1)}>
         {!connected && <div className="banner" role="status">אין חיבור לליבה. מנסה להתחבר מחדש…</div>}
         <div className="screen">{screen(route, onLogout)}</div>
-        {main && <BottomNav route={pathOf(route)} />}
+        {main && <BottomNav route={TAB_OF[pathOf(route)] ?? pathOf(route)} />}
       </UndoProvider>
       </ConnectedContext.Provider>
     </LiveContext.Provider>
@@ -74,7 +84,7 @@ function BottomNav({ route }: { route: string }) {
     <nav className="nav" aria-label="ניווט ראשי">
       {TABS.map((t) => (
         <a key={t.path} href={`#${t.path}`} aria-current={route === t.path ? "page" : undefined}>
-          {t.path === "/approvals" && pending > 0 && <span className="badge" aria-label={`${pending} ממתינות`}>{pending}</span>}
+          {t.path === "/home" && pending > 0 && <span className="badge" aria-label={`${pending} מחכים לך`}>{pending}</span>}
           <Icon name={t.icon} size={22} />
           {t.label}
         </a>
@@ -103,10 +113,14 @@ function screen(route: string, onLogout: () => void) {
   if (goal?.[1]) return <GoalScreen id={Number(goal[1])} />;
   if (path === "/goals") return <GoalsScreen />;
   if (path === "/team") return <TeamScreen />;
-  if (path === "/insights" || path === "/usage") return <InsightsScreen />;
+  if (path === "/insights") return <InsightsScreen />;
+  if (path === "/usage") return <ClaudeUsageScreen />;
   if (path === "/chat") return <ChatScreen ask={query.get("q") ?? undefined} />;
   if (path === "/settings") return <SettingsScreen onLogout={onLogout} />;
-  return <TasksScreen />;
+  if (path === "/tasks") return <TasksScreen />;
+  if (path === "/more") return <MoreScreen />;
+  if (path === "/routines") return <RoutinesScreen />;
+  return <HomeScreen />;
 }
 
 // Re-exported so screens share one place for the request helper.

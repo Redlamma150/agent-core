@@ -20,6 +20,10 @@ const ICONS = {
   send: "M22 2L11 13M22 2l-7 20-4-9-9-4z",
   goal: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM12 12h.01",
   team: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.1a4 4 0 0 1 0 7.8M22 21v-1a6 6 0 0 0-4-5.7",
+  home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  repeat: "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3",
+  gauge: "M12 14l4-4M3.5 18a10 10 0 1 1 17 0",
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -31,8 +35,22 @@ export function Icon({ name, size = 20, color = "currentColor", width = 2 }: { n
   );
 }
 
-export function StatusPill({ status, label, reverted, paused }: { status: string; label?: string; reverted?: boolean; paused?: boolean }) {
-  if (paused) return <span className="pill p-pause">מושהית עד חידוש המכסה</span>;
+/** An agent as a coloured gradient shape (Paperclip-style). `live` makes it glow while it works. */
+export function AgentAvatar({ role, size = "", live, idle, label }: { role: string; size?: "" | "xs" | "md" | "lg"; live?: boolean; idle?: boolean; label?: string }) {
+  return <span className={`ag ag-${role} ${size} ${live ? "live" : ""} ${idle ? "idle" : ""}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} />;
+}
+
+/** Status as a ring, like a task manager: empty in queue, half while an agent works, full when merged. */
+export function StatusRing({ status }: { status: string }) {
+  const c = status === "awaiting_approval" ? "var(--wait)" : status === "blocked" ? "var(--bad)" : status === "merged" ? "var(--ok)" : ["planning", "in_progress"].includes(status) ? "var(--run)" : "var(--muted)";
+  const kind = status === "merged" ? "full" : ["planning", "in_progress", "awaiting_approval"].includes(status) ? "half" : "";
+  return <span className={`ring ${kind}`} style={{ ["--c" as string]: c }} aria-hidden="true" />;
+}
+
+export const PAUSE_LABEL: Record<string, string> = { quota: "מחכה למנוי", ceiling: "מחכה לתקרה", budget: "מחכה לתקציב" };
+
+export function StatusPill({ status, label, reverted, paused, reason }: { status: string; label?: string; reverted?: boolean; paused?: boolean; reason?: string | null }) {
+  if (paused) return <span className="pill p-pause">{PAUSE_LABEL[reason ?? "quota"] ?? "מושהית"}</span>;
   if (reverted && status === "merged") return <span className="pill p-undone">המיזוג הוחזר</span>;
   return <span className={`pill ${pillClass(status)}`}>{label ?? statusLabel(status)}</span>;
 }

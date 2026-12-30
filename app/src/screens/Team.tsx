@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useApi, useConnected } from "../hooks";
 import { api } from "../lib/api";
 import { formatNumber, relativeTime } from "../lib/format";
-import { InnerBar, Sheet, Toggle } from "../ui";
+import { AgentAvatar, Sheet, Toggle, TopBar } from "../ui";
 import { coreMessage, errorText, State } from "./common";
 
 type Role = "operator" | "planner" | "builder" | "tester" | "red_team";
@@ -44,7 +44,7 @@ function MemberCard({ m, onOpen }: { m: Member; onOpen: () => void }) {
     <button type="button" className={`card member ${m.status === "planned" ? "soft" : ""}`} onClick={onOpen} aria-label={`${m.name}, ${m.title}. לפרטים ועריכה`}>
       <div className="row between">
         <div className="row">
-          <span className="avatar" aria-hidden="true">{m.name.slice(0, 1)}</span>
+          <AgentAvatar role={m.role} size="md" live={m.working_on !== null && m.status === "active"} idle={m.status === "paused"} />
           <div className="grow">
             <div className="ttl">{m.name}</div>
             <div className="muted">{m.title}</div>
@@ -157,9 +157,8 @@ export function TeamScreen() {
   const [open, setOpen] = useState<Member | null>(null);
   return (
     <>
-      <InnerBar fallback="/tasks" />
-      <div className="body">
-        <h1 className="h1">הצוות</h1>
+      <TopBar title="הצוות" />
+      <div className="body has-nav">
         <p className="muted">מי עובד אצלך, למי כל סוכן מדווח ומה הוא עושה עכשיו. לחיצה על סוכן פותחת עריכה.</p>
         <State q={team} skeletons={3}>
           {(all) => {

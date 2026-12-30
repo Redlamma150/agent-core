@@ -22,8 +22,6 @@ export function TasksScreen() {
   return (
     <>
       <TopBar title="משימות">
-        <a className="iconbtn" href="#/goals" aria-label="יעדים"><Icon name="goal" /></a>
-        <a className="iconbtn" href="#/team" aria-label="הצוות"><Icon name="team" /></a>
         <a className="iconbtn" href="#/settings" aria-label="הגדרות"><Icon name="settings" /></a>
       </TopBar>
       <div className="body has-fab">
@@ -65,7 +63,7 @@ export function TasksScreen() {
           }}
         </State>
       </div>
-      <a className="fab" href="#/new"><Icon name="plus" size={18} color="#fff" width={2.4} />משימה חדשה</a>
+      <a className="fab" href="#/new"><Icon name="plus" size={18} color="currentColor" width={2.4} />משימה חדשה</a>
     </>
   );
 }

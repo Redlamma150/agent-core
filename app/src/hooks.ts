@@ -9,7 +9,7 @@ export const ConnectedContext = createContext(true);
 export const useConnected = () => useContext(ConnectedContext);
 
 export function useRoute(): string {
-  const read = () => window.location.hash.replace(/^#/, "") || "/tasks";
+  const read = () => window.location.hash.replace(/^#/, "") || "/home";
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const on = () => setRoute(read());

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useApi, useConnected } from "../hooks";
 import { api } from "../lib/api";
 import { relativeTime, statusLabel, taskTitle, type TaskRow } from "../lib/format";
-import { Icon, Sheet, StatusPill } from "../ui";
+import { Icon, Sheet, StatusPill, AgentAvatar } from "../ui";
 import { coreMessage, errorText, State } from "./common";
 
 interface Comment { id: number; task_id: number; author: string; body: string; created_at: string }
@@ -21,7 +21,8 @@ function useNames(): (role: string) => string {
 export function AssigneeLine({ assignee }: { assignee: string | null | undefined }) {
   const name = useNames();
   if (!assignee) return null;
-  return <span className="muted">אצל: <b>{assignee === "owner" ? "אתה" : name(assignee)}</b></span>;
+  if (assignee === "owner") return <span className="row muted" style={{ gap: 8 }}><span className="ring half" style={{ ["--c" as string]: "var(--wait)" }} aria-hidden="true" />מחכה לך</span>;
+  return <span className="row muted" style={{ gap: 8 }}><AgentAvatar role={assignee} size="xs" live />ה{name(assignee)} עובד על זה</span>;
 }
 
 /**
@@ -61,7 +62,7 @@ export function Conversation({ taskId, closed }: { taskId: number; closed: boole
             <div className="thread">
               {rows.map((c) => (
                 <div key={c.id} className={`bubble ${c.author === "owner" || c.author === "operator" ? "mine" : ""}`}>
-                  <div className="row between"><b>{name(c.author)}{c.author === "operator" ? " (בשמך)" : ""}</b><span className="muted">{relativeTime(c.created_at)}</span></div>
+                  <div className="row between"><span className="row" style={{ gap: 8 }}>{c.author !== "owner" && c.author !== "operator" && <AgentAvatar role={c.author} size="xs" />}<b>{name(c.author)}{c.author === "operator" ? " (בשמך)" : ""}</b></span><span className="muted">{relativeTime(c.created_at)}</span></div>
                   <p className="txt pre">{c.body}</p>
                 </div>
               ))}
