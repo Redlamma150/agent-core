@@ -153,3 +153,22 @@ CREATE TABLE IF NOT EXISTS task_comments (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_comments_task ON task_comments(task_id, id);
+
+-- M32: routines, Paperclip-style recurring work. Each run creates an ordinary task.
+CREATE TABLE IF NOT EXISTS routines (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id   INTEGER NOT NULL REFERENCES projects(id),
+  description  TEXT NOT NULL,
+  cadence      TEXT NOT NULL CHECK (cadence IN ('hourly','daily','weekly')),
+  at_time      TEXT,
+  weekday      INTEGER CHECK (weekday BETWEEN 0 AND 6),
+  every_hours  INTEGER CHECK (every_hours BETWEEN 1 AND 24),
+  goal_id      INTEGER REFERENCES goals(id),
+  flagged      INTEGER NOT NULL DEFAULT 0,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  next_run_at  TEXT NOT NULL,
+  last_run_at  TEXT,
+  last_task_id INTEGER REFERENCES tasks(id),
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);

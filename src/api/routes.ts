@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Db } from "../db/index.js";
 import { AlreadyResolvedError, type ApprovalService } from "../core/approvals.js";
 import { MergeError } from "../core/git.js";
-import type { TaskDriver } from "../core/pipeline.js";
+import { MAX_PARALLEL, type TaskDriver } from "../core/pipeline.js";
 import type { ActivityService } from "../core/activity.js";
 import { createReadStream, existsSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
@@ -14,6 +14,7 @@ import { AUDIO_MIME, MAX_AUDIO_BYTES, looksLikeAudio, TranscribeError, type Tran
 import { UnknownInsightError, type InsightService } from "../core/insights.js";
 import { PreviewError, type PreviewInfo, type PreviewService } from "../core/preview.js";
 import { GOAL_STATUSES, GoalError, type GoalService } from "../core/goals.js";
+import { CADENCES, RoutineError, type RoutineService } from "../core/routines.js";
 import { MAX_COMMENT, type CommentService } from "../core/comments.js";
 import { findEntry } from "../core/screenshots.js";
 import { RESUME_MARGIN_MS, type QuotaService } from "../core/quota.js";
@@ -56,6 +57,9 @@ const memberBody = z.object({
   status: z.enum(["active", "paused"]).optional(),
   model: z.enum(MEMBER_MODELS).nullable().optional(),
 }).refine((b) => Object.keys(b).length > 0, "nothing to change");
+const scheduleFields = { cadence: z.enum(CADENCES), at_time: z.string().nullish(), weekday: z.number().int().nullish(), every_hours: z.number().int().nullish() };
+const routineBody = z.object({ project_id: z.number().int().positive(), description: z.string().trim().min(1).max(5000), goal_id: z.number().int().positive().nullish(), flagged: z.boolean().optional(), ...scheduleFields });
+const routinePatchBody = z.object({ description: z.string().trim().min(1).max(5000).optional(), enabled: z.boolean().optional(), goal_id: z.number().int().positive().nullable().optional(), ...scheduleFields, cadence: z.enum(CADENCES).optional() }).refine((b) => Object.keys(b).length > 0, "nothing to change");
 const goalBody = z.object({ name: z.string().trim().min(1).max(80), success: z.string().trim().max(500).optional() });
 const goalPatchBody = goalBody.partial().extend({ status: z.enum(GOAL_STATUSES).optional() }).refine((b) => Object.keys(b).length > 0, "nothing to change");
 const commentBody = z.object({ body: z.string().trim().min(1).max(MAX_COMMENT) });
@@ -82,9 +86,10 @@ export interface Services {
   team?: TeamService;
   goals?: GoalService;
   comments?: CommentService;
+  routines?: RoutineService;
 }
 
-export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team, goals, comments }: Services): void {
+export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, activity, media, local, operator, insights, settings, nightHour = 2, transcribe, quota, preview, chatMedia, team, goals, comments, routines }: Services): void {
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof NotFoundError) return reply.code(404).send({ error: "not_found" });
     if (err instanceof MergeError) return reply.code(409).send({ error: "merge_failed", message: err.message, reason: err.reason });
@@ -97,7 +102,7 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
     if (err instanceof PreviewError) return reply.code(422).send({ error: "preview_failed", message: err.message });
     if (err instanceof TranscribeError) return reply.code(422).send({ error: "transcribe_failed", message: err.message });
     if (err instanceof UnknownInsightError) return reply.code(404).send({ error: "not_found" });
-    if (err instanceof TeamError || err instanceof GoalError) return reply.code(409).send({ error: "conflict", message: err.message });
+    if (err instanceof TeamError || err instanceof GoalError || err instanceof RoutineError) return reply.code(409).send({ error: "conflict", message: err.message });
     if (err instanceof MediaError) return reply.code(400).send({ error: "media", message: err.message });
     if (err instanceof LocalActionError) return reply.code(501).send({ error: "local_unavailable", message: err.message });
     if (err instanceof Error && "statusCode" in err && err.statusCode === 413) return reply.code(413).send({ error: "media", message: "הקובץ גדול מדי (עד 15MB)." });
@@ -391,7 +396,10 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
     const id = taskId(req.params.id);
     if (id === null) return reply.code(400).send({ error: "invalid_id" });
     if (!comments) return notImplemented(reply, "M30");
-    return reply.code(201).send(comments.add(id, "owner", commentBody.parse(req.body).body));
+    const comment = comments.add(id, "owner", commentBody.parse(req.body).body);
+    // A message wakes a task that waits on the owner (blocked or stopped): it continues and reads it.
+    const woke = driver.wake?.(id) ?? false;
+    return reply.code(201).send({ ...comment, woke });
   });
   app.get<{ Params: { id: string } }>("/tasks/:id/subtasks", async (req, reply) => {
     const id = taskId(req.params.id);
@@ -406,6 +414,32 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
     const child = tasks.createSubtask(id, body.description);
     if (!body.hold) driver.start(child.id);
     return reply.code(201).send(oneTask(child.id));
+  });
+
+  // M32: routines, recurring work that opens a task on schedule.
+  app.get("/routines", async () => routines?.list() ?? []);
+  app.post("/routines", async (req, reply) => {
+    if (!routines) return notImplemented(reply, "M32");
+    return reply.code(201).send(routines.create(routineBody.parse(req.body)));
+  });
+  app.patch<{ Params: { id: string } }>("/routines/:id", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    if (!routines) return notImplemented(reply, "M32");
+    return routines.update(id, routinePatchBody.parse(req.body));
+  });
+  app.delete<{ Params: { id: string } }>("/routines/:id", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    if (!routines) return notImplemented(reply, "M32");
+    routines.remove(id);
+    return reply.code(204).send();
+  });
+  app.post<{ Params: { id: string } }>("/routines/:id/run", async (req, reply) => {
+    const id = taskId(req.params.id);
+    if (id === null) return reply.code(400).send({ error: "invalid_id" });
+    if (!routines) return notImplemented(reply, "M32");
+    return reply.code(201).send({ task_id: routines.runNow(id) });
   });
 
   app.get("/goals", async () => goals?.list() ?? []);
@@ -451,7 +485,13 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
       return insights.list();
     });
   }
-  const review = () => ({ review_tester: settings?.testerOn() ?? false, review_red_team: settings?.redTeamMode() ?? "off", review_rounds: settings?.reviewRounds() ?? 0 });
+  const review = () => ({
+    review_tester: settings?.testerOn() ?? false,
+    review_red_team: settings?.redTeamMode() ?? "off",
+    review_rounds: settings?.reviewRounds() ?? 0,
+    run_parallel: Number(settings?.get("run.parallel") ?? 1),
+    wake_on_comment: settings?.get("wake.on_comment") !== "off",
+  });
   app.get("/settings", async () => ({ auto_stash: settings?.autoStash() ?? false, auto_resume: quota?.autoResume() ?? true, night_hour: nightHour, transcribe: (await transcribe?.available()) ?? false, ...review() }));
   // A recording in, its text out. The audio is never stored.
   app.addContentTypeParser([...AUDIO_MIME], { parseAs: "buffer", bodyLimit: MAX_AUDIO_BYTES }, (_req, body, done) => done(null, body));
@@ -470,7 +510,11 @@ export function registerRoutes(app: FastifyInstance, db: Db, { tasks, driver, ac
       review_tester: z.boolean().optional(),
       review_red_team: z.enum(["auto", "always", "off"]).optional(),
       review_rounds: z.number().int().min(0).max(3).optional(),
+      run_parallel: z.number().int().min(1).max(MAX_PARALLEL).optional(),
+      wake_on_comment: z.boolean().optional(),
     }).parse(req.body);
+    if (body.run_parallel !== undefined) settings.set("run.parallel", body.run_parallel === 1 ? null : String(body.run_parallel));
+    if (body.wake_on_comment !== undefined) settings.set("wake.on_comment", body.wake_on_comment ? null : "off");
     if (body.auto_stash !== undefined) settings.setAutoStash(body.auto_stash);
     if (body.auto_resume !== undefined) quota?.setAutoResume(body.auto_resume);
     if (body.review_tester !== undefined) settings.set("review.tester", body.review_tester ? null : "off");

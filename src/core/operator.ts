@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import type { ChatFile, ChatMediaService, MediaService } from "./media.js";
 import { GoalError, type GoalService } from "./goals.js";
 import type { CommentService } from "./comments.js";
+import { CADENCES, describeSchedule, RoutineError, type Cadence, type RoutineService } from "./routines.js";
 import type { TaskDriver } from "./pipeline.js";
 import { NotFoundError, type TaskService } from "./tasks.js";
 
@@ -47,8 +48,8 @@ const firstLine = (text: string) => (text.split("\n")[0] ?? "").trim().slice(0, 
  * no shell, no web, and deliberately no approve, reject, merge or delete. Approving stays a tap by the owner.
  * Everything it reads from tasks is data written by other agents, which the prompt tells it never to obey.
  */
-export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDriver; media?: MediaService; goals?: GoalService; comments?: CommentService }, actions: OperatorAction[], attached: ChatFile[] = []) {
-  const { db, tasks, driver, media, goals, comments } = deps;
+export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDriver; media?: MediaService; goals?: GoalService; comments?: CommentService; routines?: RoutineService }, actions: OperatorAction[], attached: ChatFile[] = []) {
+  const { db, tasks, driver, media, goals, comments, routines } = deps;
   const taskRow = (id: number) =>
     db.prepare("SELECT t.id, p.name AS project, t.title, t.description, t.status, t.tokens_used, t.updated_at, (SELECT name FROM goals WHERE id = t.goal_id) AS goal, (SELECT summary FROM steps WHERE task_id = t.id AND to_status IN ('blocked','stopped') ORDER BY id DESC LIMIT 1) AS reason FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?").get(id) as
       | { id: number; project: string; title: string | null; description: string; status: string; tokens_used: number; updated_at: string; goal: string | null; reason: string | null }
@@ -85,7 +86,8 @@ export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDr
       if (!comments) return fail("comments are not available");
       try {
         const c = comments.add(a.id, "operator", a.text);
-        return ok({ commented: a.id, comment: c.id, note: "the agents read it on their next run of this task" });
+        const woke = driver.wake?.(a.id) ?? false;
+        return ok({ commented: a.id, comment: c.id, note: woke ? "the task was waiting, so it continues now and the agents read the comment" : "the agents read it on their next run of this task" });
       } catch (err) {
         return fail((err as Error).message);
       }
@@ -127,6 +129,20 @@ export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDr
       actions.push({ type: "created", task_id: task.id });
       return ok({ created: task.id, status: "the task is queued and an agent will start on it", ...(copied.length > 0 ? { attached_files: copied } : {}) });
     },
+    list_routines: async (): Promise<ToolResult> => {
+      if (!routines) return fail("routines are not available");
+      return ok(routines.list().map((r) => ({ id: r.id, project: r.project_name, description: r.description, schedule: r.schedule_text, enabled: r.enabled === 1, next_run_at: r.next_run_at, last_task_id: r.last_task_id })));
+    },
+    create_routine: async (a: { project_id: number; description: string; cadence: Cadence; at_time?: string; weekday?: number; every_hours?: number; goal_id?: number }): Promise<ToolResult> => {
+      if (!routines) return fail("routines are not available");
+      try {
+        const r = routines.create(a);
+        return ok({ created_routine: r.id, schedule: describeSchedule(r), first_run_at_utc: r.next_run_at });
+      } catch (err) {
+        if (err instanceof RoutineError) return fail(err.message);
+        throw err;
+      }
+    },
     stop_task: async (a: { id: number }): Promise<ToolResult> => {
       try {
         driver.stop(a.id);
@@ -150,7 +166,7 @@ export function operatorTools(deps: { db: Db; tasks: TaskService; driver: TaskDr
 }
 
 /** The handlers as an in-process MCP server for the Agent SDK. */
-export function operatorServer(deps: { db: Db; tasks: TaskService; driver: TaskDriver; media?: MediaService; goals?: GoalService; comments?: CommentService }, actions: OperatorAction[], attached: ChatFile[] = []): McpSdkServerConfigWithInstance {
+export function operatorServer(deps: { db: Db; tasks: TaskService; driver: TaskDriver; media?: MediaService; goals?: GoalService; comments?: CommentService; routines?: RoutineService }, actions: OperatorAction[], attached: ChatFile[] = []): McpSdkServerConfigWithInstance {
   const h = operatorTools(deps, actions, attached);
   return createSdkMcpServer({
     name: SERVER_NAME,
@@ -165,20 +181,22 @@ export function operatorServer(deps: { db: Db; tasks: TaskService; driver: TaskD
       tool("comment_task", "Add a comment to a task, passing on the owner's words. Only when the owner asked to tell the agents something about that task. The agents read it on their next run.", { id: z.number().int().positive(), text: z.string().trim().min(1).max(5000) }, (a) => h.comment_task(a)),
       tool("create_subtask", "Start a subtask under an existing task: same project and goal, and its agents are told to do only their part. Only when the owner asked to split work or add a part to a task.", { parent_id: z.number().int().positive(), description: z.string().trim().min(1).max(5000) }, (a) => h.create_subtask(a)),
       tool("create_task", "Start a new task in a project. Only when the owner clearly asked for work to be done. `flagged` runs it on the stronger model (for sensitive or complex work).", { project_id: z.number().int().positive(), description: z.string().min(1).max(5000), flagged: z.boolean().optional(), goal_id: z.number().int().positive().optional().describe("An active goal this task serves, from list_goals") }, (a) => h.create_task(a)),
+      tool("list_routines", "List the owner's routines: recurring work that opens a task on a schedule.", {}, () => h.list_routines()),
+      tool("create_routine", "Create a routine that opens a task on a schedule (hourly every N hours, daily at HH:MM, or weekly on a weekday 0=Sunday at HH:MM, the computer's local time). Only when the owner asked for recurring work. Each run is an ordinary task with the usual approval.", { project_id: z.number().int().positive(), description: z.string().trim().min(1).max(5000), cadence: z.enum(CADENCES), at_time: z.string().regex(/^\d{2}:\d{2}$/).optional(), weekday: z.number().int().min(0).max(6).optional(), every_hours: z.number().int().min(1).max(24).optional(), goal_id: z.number().int().positive().optional() }, (a) => h.create_routine(a)),
       tool("stop_task", "Stop a running task right away. Only when the owner asked.", { id: z.number().int().positive() }, (a) => h.stop_task(a)),
       tool("continue_task", "Continue a blocked or stopped task, optionally with a note for the agents. Only when the owner asked.", { id: z.number().int().positive(), note: z.string().max(2000).optional() }, (a) => h.continue_task(a)),
     ],
   });
 }
 
-export const TOOL_NAMES = ["list_tasks", "get_task", "list_approvals", "list_projects", "usage", "list_goals", "create_goal", "comment_task", "create_subtask", "create_task", "stop_task", "continue_task"];
+export const TOOL_NAMES = ["list_tasks", "get_task", "list_approvals", "list_projects", "usage", "list_goals", "create_goal", "comment_task", "create_subtask", "create_task", "list_routines", "create_routine", "stop_task", "continue_task"];
 
 /** The owner's free-text chat. One message at a time: each one is a full agent call and costs tokens. */
 export class OperatorService {
   private busy = false;
   private cwd: string;
 
-  constructor(private d: { db: Db; tasks: TaskService; driver: TaskDriver; runner: AgentRunner; media?: MediaService; chatMedia?: ChatMediaService; goals?: GoalService; comments?: CommentService }, workDir: string) {
+  constructor(private d: { db: Db; tasks: TaskService; driver: TaskDriver; runner: AgentRunner; media?: MediaService; chatMedia?: ChatMediaService; goals?: GoalService; comments?: CommentService; routines?: RoutineService }, workDir: string) {
     this.cwd = workDir;
   }
 
