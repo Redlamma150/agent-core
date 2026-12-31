@@ -108,6 +108,14 @@ export function HomeScreen() {
                   </>
                 )}
 
+                {waiting === 0 && members.some((m) => m.working_on !== null && m.status === "active") && (
+                  <a className="card play-card" href="#/play">
+                    <AgentAvatar role="builder" size="md" live />
+                    <span className="grow"><span className="ttl" style={{ display: "block" }}>הצוות עובד. הפסקה קטנה?</span><span className="muted">משחק קצר שעוצר לבד כשמשהו מחכה לך</span></span>
+                    <Icon name="game" />
+                  </a>
+                )}
+
                 {recent.length > 0 && (
                   <>
                     <div className="row between"><h2 className="h2">משימות</h2><a href="#/tasks" className="muted">הכול</a></div>
