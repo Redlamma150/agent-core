@@ -1,5 +1,5 @@
 import { heroSvg, isHeroRole } from "./heroes";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useConnected } from "./hooks";
 import { aiLabel, pillClass, statusLabel } from "./lib/format";
 
@@ -45,6 +45,7 @@ export function Icon({ name, size = 20, color = "currentColor", width = 2 }: { n
  * The owner and the system keep the plain shape.
  */
 export function AgentAvatar({ role, size = "", live, idle, label }: { role: string; size?: "" | "xs" | "md" | "lg" | "xl"; live?: boolean; idle?: boolean; label?: string }) {
+  const uid = useId();
   if (!isHeroRole(role)) return <span className={`ag ag-${role} ${size} ${live ? "live" : ""} ${idle ? "idle" : ""}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} />;
   return (
     <span
@@ -53,7 +54,7 @@ export function AgentAvatar({ role, size = "", live, idle, label }: { role: stri
       aria-label={label}
       aria-hidden={label ? undefined : true}
       // Our own constant SVG markup (heroes.ts); no outside text goes into it.
-      dangerouslySetInnerHTML={{ __html: heroSvg(role, "idle", { bust: size === "xs" }) }}
+      dangerouslySetInnerHTML={{ __html: heroSvg(role, "idle", { bust: size === "xs", uid }) }}
     />
   );
 }

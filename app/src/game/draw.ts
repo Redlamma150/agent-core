@@ -207,14 +207,21 @@ function bug(ctx: CanvasRenderingContext2D, b: Bug, time: number) {
     ctx.moveTo(i * 6, -6); ctx.lineTo(i * 7 + off - 3, 0);
   }
   ctx.stroke();
-  const shell = b.big ? "#8E2450" : "#E2413B";
-  ctx.fillStyle = b.hitFor > 0 ? "#FFFFFF" : shell;
+  // Shell with volume: lit from the top left, a glossy highlight, darker underneath.
+  const [lite, mid, deep] = b.big ? ["#D24C9A", "#8E2450", "#4A0F2C"] : ["#FF8A72", "#E2413B", "#8E1C1A"];
+  const sg = ctx.createRadialGradient(-7, -15, 1, -2, -10, 15);
+  sg.addColorStop(0, lite); sg.addColorStop(0.55, mid); sg.addColorStop(1, deep);
+  ctx.fillStyle = b.hitFor > 0 ? "#FFFFFF" : sg;
   ctx.beginPath(); ctx.ellipse(-2, -10, 13, 9, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,.55)";
+  ctx.beginPath(); ctx.ellipse(-7, -15, 4.5, 2, -0.4, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = "rgba(27,19,32,.7)";
   ctx.beginPath(); ctx.moveTo(-2, -19); ctx.lineTo(-2, -2); ctx.stroke();
   ctx.fillStyle = "rgba(27,19,32,.55)";
   for (const [dx, dy] of [[-8, -12], [3, -9], [-6, -6], [5, -14]] as const) { ctx.beginPath(); ctx.arc(dx, dy, 1.8, 0, Math.PI * 2); ctx.fill(); }
-  ctx.fillStyle = b.hitFor > 0 ? "#FFFFFF" : "#2B1F33";
+  const hg = ctx.createRadialGradient(9, -12, 0.5, 11, -9, 7);
+  hg.addColorStop(0, "#5A4868"); hg.addColorStop(1, "#1E1626");
+  ctx.fillStyle = b.hitFor > 0 ? "#FFFFFF" : hg;
   ctx.strokeStyle = "#1B1320";
   ctx.beginPath(); ctx.arc(11, -9, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   ctx.fillStyle = "#FFFFFF";
