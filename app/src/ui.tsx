@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { heroSvg, isHeroRole } from "./heroes";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useConnected } from "./hooks";
 import { aiLabel, pillClass, statusLabel } from "./lib/format";
 
@@ -24,6 +25,8 @@ const ICONS = {
   more: "M5 12h.01M12 12h.01M19 12h.01",
   repeat: "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3",
   gauge: "M12 14l4-4M3.5 18a10 10 0 1 1 17 0",
+  play: "M8 5v14l11-7z",
+  game: "M7 7h10a5 5 0 0 1 4.6 7l-1.2 2.8a2.4 2.4 0 0 1-4 .6L14.6 15H9.4l-1.8 2.4a2.4 2.4 0 0 1-4-.6L2.4 14A5 5 0 0 1 7 7zM8 10v4M6 12h4M15.5 11h.01M17.5 13h.01",
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -36,8 +39,24 @@ export function Icon({ name, size = 20, color = "currentColor", width = 2 }: { n
 }
 
 /** An agent as a coloured gradient shape (Paperclip-style). `live` makes it glow while it works. */
-export function AgentAvatar({ role, size = "", live, idle, label }: { role: string; size?: "" | "xs" | "md" | "lg"; live?: boolean; idle?: boolean; label?: string }) {
-  return <span className={`ag ag-${role} ${size} ${live ? "live" : ""} ${idle ? "idle" : ""}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} />;
+/**
+ * An agent's face in the app. M36: each role is a hero character (heroes.ts); xs shows the head only.
+ * A working hero bobs and swings its tool; a free one stands still and fades a little.
+ * The owner and the system keep the plain shape.
+ */
+export function AgentAvatar({ role, size = "", live, idle, label }: { role: string; size?: "" | "xs" | "md" | "lg" | "xl"; live?: boolean; idle?: boolean; label?: string }) {
+  const uid = useId();
+  if (!isHeroRole(role)) return <span className={`ag ag-${role} ${size} ${live ? "live" : ""} ${idle ? "idle" : ""}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} />;
+  return (
+    <span
+      className={`hero ${size || "sm"} ${live ? "live" : ""} ${idle ? "idle" : ""}`}
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      // Our own constant SVG markup (heroes.ts); no outside text goes into it.
+      dangerouslySetInnerHTML={{ __html: heroSvg(role, "idle", { bust: size === "xs", uid }) }}
+    />
+  );
 }
 
 /** Status as a ring, like a task manager: empty in queue, half while an agent works, full when merged. */

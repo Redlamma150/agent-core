@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useApi, useConnected } from "../hooks";
 import { api } from "../lib/api";
 import { formatNumber, relativeTime } from "../lib/format";
+import { HERO_LOOKS, isHeroRole } from "../heroes";
 import { AgentAvatar, Sheet, Toggle, TopBar } from "../ui";
 import { coreMessage, errorText, State } from "./common";
 
@@ -115,6 +116,12 @@ function EditMember({ m, all, onClose, onSaved }: { m: Member; all: Member[]; on
 
   return (
     <Sheet title={m.name} onClose={onClose}>
+      {isHeroRole(m.role) && (
+        <div className="hero-intro">
+          <AgentAvatar role={m.role} size="xl" live={m.working_on !== null && m.status === "active"} />
+          <div><div className="ttl">{HERO_LOOKS[m.role].title}</div><div className="muted">{HERO_LOOKS[m.role].power}</div></div>
+        </div>
+      )}
       <p className="txt muted">{m.description}</p>
       <label className="label" htmlFor="tm-name">שם</label>
       <input id="tm-name" className="field" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />

@@ -9,6 +9,7 @@ const ITEMS: { href: string; icon: IconName; title: string; sub: string }[] = [
   { href: "#/routines", icon: "repeat", title: "עבודה חוזרת", sub: "משימות שנפתחות לבד בזמן קבוע" },
   { href: "#/projects", icon: "projects", title: "פרויקטים", sub: "הפרויקטים שהצוות עובד עליהם" },
   { href: "#/insights", icon: "insights", title: "תובנות", sub: "הצעות לחסוך ולעבוד מהר יותר" },
+  { href: "#/play", icon: "game", title: "הפסקה", sub: "משחק קצר בזמן שהצוות עובד. עוצר לבד כשמשהו מחכה לך" },
   { href: "#/settings", icon: "settings", title: "הגדרות", sub: "התראות, בדיקות, ריצה במקביל ומראה" },
 ];
 

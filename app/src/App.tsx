@@ -6,6 +6,7 @@ import { ChatScreen } from "./screens/Chat";
 import { ClaudeUsageScreen } from "./screens/ClaudeUsage";
 import { HomeScreen } from "./screens/Home";
 import { MoreScreen } from "./screens/More";
+import { PlayScreen } from "./screens/Play";
 import { RoutinesScreen } from "./screens/Routines";
 import { GoalScreen, GoalsScreen } from "./screens/Goals";
 import { InsightsScreen } from "./screens/Insights";
@@ -127,6 +128,7 @@ function screen(route: string, onLogout: () => void) {
   if (path === "/tasks") return <TasksScreen />;
   if (path === "/more") return <MoreScreen />;
   if (path === "/routines") return <RoutinesScreen />;
+  if (path === "/play") return <PlayScreen />;
   return <HomeScreen />;
 }
 
